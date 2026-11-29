@@ -1,5 +1,17 @@
 node_modules
 dist
 .git
+.next
+build
 coverage
+.env
 .env*
+!.env.example
+*.log
+.DS_Store
+.vscode
+.idea
+.gemini
+.antigravity
+.vite
+.cache
