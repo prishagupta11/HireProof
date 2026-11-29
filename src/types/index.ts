@@ -65,6 +65,7 @@ export interface VerificationResult {
 }
 
 export interface OfferMetadata {
+  candidateName?: string | null;
   company: string | null;
   role: string | null;
   baseCtcLpa: number | null;

@@ -343,6 +343,7 @@ export const App: React.FC = () => {
             onUpdateConsent={(offerId, consent) => updateConsent(offerId, consent, authUserContext)}
             onCreateLink={createLink}
             isSampleUser={auth.session?.isSample}
+            userDisplayName={auth.user?.fullName || null}
             selectedOfferToView={selectedOfferToInspect}
             onClearSelectedOffer={() => setSelectedOfferToInspect(null)}
           />

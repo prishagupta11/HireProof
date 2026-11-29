@@ -17,7 +17,7 @@ import type {
   VerificationResult,
 } from '../types';
 import { sha256Hex, normalizeOfferText } from '../core/hash';
-import { extractMetadata } from '../core/extractMetadata';
+import { extractMetadata, resolveCandidateName } from '../core/extractMetadata';
 import { cleanOfferText, MAX_OFFER_TEXT_LENGTH } from '../core/sanitize';
 import { runVerification } from '../core/detection';
 import { DEFAULT_CONSENT_SETTINGS } from '../core/consent';
@@ -37,6 +37,7 @@ interface CandidatePortalProps {
   onUpdateConsent: (offerId: string, consent: typeof DEFAULT_CONSENT_SETTINGS) => void;
   onCreateLink: (offerId: string, ttlHours: number) => Promise<ExpiringLink>;
   isSampleUser?: boolean;
+  userDisplayName?: string | null;
   selectedOfferToView?: OfferItem | null;
   onClearSelectedOffer?: () => void;
 }
@@ -123,6 +124,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
   onUpdateConsent,
   onCreateLink,
   isSampleUser = false,
+  userDisplayName = null,
   selectedOfferToView = null,
   onClearSelectedOffer,
 }) => {
@@ -132,7 +134,9 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
   );
   const [offerReference, setOfferReference] = useState<string>(() => generateOfferReference());
 
-  const [candidateName, setCandidateName] = useState<string>('Candidate');
+  const [candidateName, setCandidateName] = useState<string>(() =>
+    resolveCandidateName(null, userDisplayName)
+  );
   const [rawText, setRawText] = useState<string>('');
   const [fileName, setFileName] = useState<string>('');
   const [fileType, setFileType] = useState<'text' | 'pdf'>('text');
@@ -184,7 +188,12 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
       setRawText(selectedOfferToView.rawText);
       setCompany(selectedOfferToView.metadata.company || '');
       setRole(selectedOfferToView.metadata.role || '');
-      setCandidateName(selectedOfferToView.candidateName);
+      setCandidateName(
+        resolveCandidateName(
+          selectedOfferToView.metadata.candidateName || selectedOfferToView.candidateName,
+          userDisplayName
+        )
+      );
       setOfferHash(selectedOfferToView.offerHash);
       setIsVerified(true);
     }
@@ -207,6 +216,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
   // Update extracted metadata from text
   const updateExtractedDetails = (text: string) => {
     const extracted = extractMetadata(text);
+    setCandidateName(resolveCandidateName(extracted.candidateName, userDisplayName));
     setCompany(extracted.company || '');
     setRole(extracted.role || '');
     setBaseCtcLpa(extracted.baseCtcLpa !== null ? String(extracted.baseCtcLpa) : '');
@@ -398,7 +408,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
       const offerItem: OfferItem = {
         id: draftId,
         reference: offerReference,
-        candidateName: candidateName.trim() || 'Candidate',
+        candidateName: resolveCandidateName(candidateName, userDisplayName),
         rawText,
         offerHash: effectiveHash,
         fileType,
@@ -611,6 +621,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
           <div className="sharing-section">
             <ConsentPanel
               offer={currentOffer}
+              userDisplayName={userDisplayName}
               onUpdateConsent={(id, c) => {
                 onUpdateConsent(id, c);
                 setCurrentOffer({ ...currentOffer, consent: c });

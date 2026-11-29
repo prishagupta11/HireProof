@@ -7,6 +7,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import type { OfferItem, Role, AuthSession } from '../types';
 import { verifyOfferIntegrity } from '../core/signing';
+import { resolveCandidateName } from '../core/extractMetadata';
 import { TrustBadge } from './TrustBadge';
 import {
   BuildingIcon,
@@ -336,7 +337,11 @@ export const HrVerifier: React.FC<HrVerifierProps> = ({
                       <span className="consent-masked-badge">Masked</span>
                     </span>
                   ) : (
-                    <strong>{selectedOffer.candidateName}</strong>
+                    <strong>
+                      {resolveCandidateName(
+                        selectedOffer.metadata?.candidateName || selectedOffer.candidateName
+                      )}
+                    </strong>
                   )}
                 </span>
               </div>

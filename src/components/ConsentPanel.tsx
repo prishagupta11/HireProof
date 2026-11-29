@@ -7,17 +7,20 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import type { ConsentSettings, ExpiringLink, OfferItem } from '../types';
 import { buildSharedView, encodeCrossBrowserPayload } from '../core/consent';
+import { resolveCandidateName } from '../core/extractMetadata';
 import { TrustBadge } from './TrustBadge';
 import { LockIcon, ShieldIcon, CopyIcon, CheckIcon } from './Icons';
 
 interface ConsentPanelProps {
   offer: OfferItem;
+  userDisplayName?: string | null;
   onUpdateConsent: (offerId: string, consent: ConsentSettings) => void;
   onCreateLink: (offerId: string, ttlHours: number) => Promise<ExpiringLink>;
 }
 
 export const ConsentPanel: React.FC<ConsentPanelProps> = ({
   offer,
+  userDisplayName = null,
   onUpdateConsent,
   onCreateLink,
 }) => {
@@ -238,7 +241,16 @@ export const ConsentPanel: React.FC<ConsentPanelProps> = ({
             <div className="preview-field">
               <span className="field-label">Candidate name:</span>
               <span className="field-val">
-                {sharedView.candidateName || <em className="text-muted">[Hidden per your request]</em>}
+                {sharedView.candidateName === null ? (
+                  <em className="text-muted">[Hidden per your request]</em>
+                ) : offer.consent.maskName ? (
+                  sharedView.candidateName
+                ) : (
+                  resolveCandidateName(
+                    offer.metadata?.candidateName || sharedView.candidateName,
+                    userDisplayName
+                  )
+                )}
               </span>
             </div>
 

@@ -163,5 +163,46 @@ export function extractMetadata(text: string): OfferMetadata {
     }
   }
 
+  // 8. Candidate Name Extraction
+  const candidateNamePatterns = [
+    /(?:Candidate Name|Applicant Name|Employee Name)\s*[:\-]\s*([A-Za-z][A-Za-z.\- ]{1,45}?)(?=[,\n\r]|$)/i,
+    /(?:^|\n)\s*(?:Dear|To)\s+(?:Mr\.?|Ms\.?|Mrs\.?|Dr\.?)?\s*([A-Z][A-Za-z.\- ]{1,45}?)(?=[,\n\r:]|$)/,
+  ];
+
+  for (const pattern of candidateNamePatterns) {
+    const match = text.match(pattern);
+    if (match && match[1]) {
+      const parsed = match[1].trim();
+      if (
+        parsed.length > 1 &&
+        !/^(candidate|applicant|sir|madam|sir\/madam|all|team|hr)$/i.test(parsed)
+      ) {
+        result.candidateName = parsed;
+        result.confidence.candidateName = CONFIDENCE_HIGH;
+        break;
+      }
+    }
+  }
+
   return result;
+}
+
+/**
+ * Resolves the candidate name to display:
+ * uses the parsed candidateName from the offer letter first (if present and not "Candidate"),
+ * falling back to the logged-in user's displayName or "Candidate".
+ */
+export function resolveCandidateName(
+  parsedName?: string | null,
+  userDisplayName?: string | null
+): string {
+  const cleanParsed = parsedName?.trim();
+  if (cleanParsed && cleanParsed !== 'Candidate') {
+    return cleanParsed;
+  }
+  const cleanUser = userDisplayName?.trim();
+  if (cleanUser) {
+    return cleanUser;
+  }
+  return 'Candidate';
 }
