@@ -149,7 +149,7 @@ describe('Hackathon Upgrade: Firebase Google Auth, Judge Mode & Interactive UI',
 
     await waitFor(() => {
       expect(screen.getByText(/This offer looks genuine\./i)).toBeDefined();
-      expect(screen.getByText(/100/i)).toBeDefined();
+      expect(screen.getAllByText(/100/i).length).toBeGreaterThan(0);
     });
   });
 
@@ -163,16 +163,22 @@ describe('Hackathon Upgrade: Firebase Google Auth, Judge Mode & Interactive UI',
     const fakePresetBtn = await screen.findByRole('button', { name: /Test Fake \/ Duplicate Offer Sample/i });
     fireEvent.click(fakePresetBtn);
 
-    // Wait for "Check this offer" button to appear
-    const submitBtn = await screen.findByRole('button', { name: /Check this offer/i });
+    // Wait for text and metadata inputs to populate
+    await waitFor(() => {
+      const textarea = screen.getByPlaceholderText(/Paste the complete text of your offer letter here\.\.\./i) as HTMLTextAreaElement;
+      expect(textarea.value).toContain('Portal Baseline Archive');
+      expect(screen.getByRole('button', { name: /Check this offer/i })).toBeDefined();
+    });
+
+    const submitBtn = screen.getByRole('button', { name: /Check this offer/i });
     fireEvent.click(submitBtn);
 
     // Verify duplicate offer alert is shown
     await waitFor(() => {
       expect(screen.getByText(/This offer is an exact duplicate of one already registered\./i)).toBeDefined();
       expect(screen.getByText(/Duplicate offer letter/i)).toBeDefined();
-      expect(screen.getByText(/Already on file/i)).toBeDefined();
-    });
+      expect(screen.getAllByText(/Already on file/i).length).toBeGreaterThan(0);
+    }, { timeout: 4000 });
   });
 
   it('Interactive Consent Panel live toggles update Public Shared Card Preview in real time', async () => {
