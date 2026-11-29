@@ -3,6 +3,8 @@ import {
   buildSharedView,
   createExpiringLink,
   resolveLink,
+  encodeCrossBrowserPayload,
+  resolveHashPayload,
 } from '../src/core/consent';
 import type { OfferItem, ConsentSettings } from '../src/types';
 import { INITIAL_OFFERS } from '../src/data/seed';
@@ -30,7 +32,7 @@ describe('Candidate Consent & Expiring Links', () => {
     expect(view2.candidateName).toBe(baseOffer.candidateName);
   });
 
-  it('masks joining date when maskJoiningDate is true', () => {
+  it('masks joining date when maskJoiningDate is true without affecting issueDate', () => {
     const maskedDateConsent: ConsentSettings = {
       maskName: false,
       maskJoiningDate: true,
@@ -41,6 +43,28 @@ describe('Candidate Consent & Expiring Links', () => {
 
     const view = buildSharedView(baseOffer, maskedDateConsent);
     expect(view.joiningDate).toBeNull();
+    // issueDate must remain unaffected
+    expect(view.issueDate).toBe(baseOffer.metadata.issueDate);
+  });
+
+  it('regression: cross-browser link encodeCrossBrowserPayload & resolveHashPayload works before expiry and fails after', () => {
+    const now = 1774000000000;
+    const expiresAt = new Date(now + 24 * 3600 * 1000).toISOString();
+    const sharedView = buildSharedView(baseOffer, baseOffer.consent);
+
+    const payloadStr = encodeCrossBrowserPayload(baseOffer.id, sharedView, expiresAt);
+    const hash = `#verify=${payloadStr}`;
+
+    // Before expiry: resolves successfully
+    const validRes = resolveHashPayload(hash, now + 1000);
+    expect(validRes.valid).toBe(true);
+    expect(validRes.view).toBeDefined();
+    expect(validRes.view?.offerId).toBe(baseOffer.id);
+
+    // After expiry: denied
+    const expiredRes = resolveHashPayload(hash, now + 25 * 3600 * 1000);
+    expect(expiredRes.valid).toBe(false);
+    expect(expiredRes.reason).toContain('expired');
   });
 
   it('exposes only role and compensation band in benchmarkOnly mode and withholds company', () => {

@@ -4,13 +4,13 @@
  * Coordinates Role Switcher, Candidate Portal, HR Verifier, and Public Transparency Ledger.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from './store/useStore';
 import { RoleSwitcher } from './components/RoleSwitcher';
 import { CandidatePortal } from './components/CandidatePortal';
 import { HrVerifier } from './components/HrVerifier';
 import { PublicLedger } from './components/PublicLedger';
-import { resolveLink } from './core/consent';
+import { resolveLink, resolveHashPayload } from './core/consent';
 import { TrustBadge } from './components/TrustBadge';
 import type { SharedOfferView } from './types';
 import './styles.css';
@@ -19,7 +19,7 @@ export const App: React.FC = () => {
   const {
     state,
     setRole,
-    addOffer,
+    upsertOffer,
     updateConsent,
     createLink,
     approveAndSignOffer,
@@ -36,13 +36,46 @@ export const App: React.FC = () => {
     reason?: string;
   }>({ isOpen: false, valid: false });
 
-  // Detect ?verify_token=<token> in URL for expiring link verification
+  const hasDismissedRef = useRef<boolean>(false);
+  const modalRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  // Close modal, restore focus, track dismissal, and clear URL params/hash
+  const handleCloseModal = () => {
+    hasDismissedRef.current = true;
+    setTokenView((prev) => ({ ...prev, isOpen: false }));
+    if (typeof window !== 'undefined' && window.history) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+    if (previousFocusRef.current && typeof previousFocusRef.current.focus === 'function') {
+      previousFocusRef.current.focus();
+    }
+  };
+
+  // Detect #verify=<payload> in hash or ?verify_token=<token> in URL
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.location.search) {
+    if (typeof window === 'undefined' || hasDismissedRef.current) return;
+
+    // 1. Cross-browser hash check (#verify=...)
+    if (window.location.hash && window.location.hash.includes('verify=')) {
+      const res = resolveHashPayload(window.location.hash);
+      previousFocusRef.current = document.activeElement as HTMLElement;
+      setTokenView({
+        isOpen: true,
+        valid: res.valid,
+        view: res.view,
+        reason: res.reason,
+      });
+      return;
+    }
+
+    // 2. Query parameter check (?verify_token=...)
+    if (window.location.search) {
       const params = new URLSearchParams(window.location.search);
       const token = params.get('verify_token');
       if (token) {
         const result = resolveLink(token, state.expiringLinks, state.offers);
+        previousFocusRef.current = document.activeElement as HTMLElement;
         setTokenView({
           isOpen: true,
           valid: result.valid,
@@ -52,6 +85,56 @@ export const App: React.FC = () => {
       }
     }
   }, [state.expiringLinks, state.offers]);
+
+  // Esc listener and Focus Trap inside modal
+  useEffect(() => {
+    if (!tokenView.isOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        handleCloseModal();
+        return;
+      }
+
+      if (e.key === 'Tab' && modalRef.current) {
+        const focusableElements = modalRef.current.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusableElements.length === 0) return;
+        const firstElement = focusableElements[0];
+        const lastElement = focusableElements[focusableElements.length - 1];
+
+        if (e.shiftKey) {
+          if (document.activeElement === firstElement) {
+            e.preventDefault();
+            lastElement.focus();
+          }
+        } else {
+          if (document.activeElement === lastElement) {
+            e.preventDefault();
+            firstElement.focus();
+          }
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+
+    // Initial focus on first element in modal
+    if (modalRef.current) {
+      const focusable = modalRef.current.querySelectorAll<HTMLElement>(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      );
+      if (focusable.length > 0) {
+        focusable[0].focus();
+      }
+    }
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [tokenView.isOpen]);
 
   return (
     <div className="offertrust-app">
@@ -81,7 +164,7 @@ export const App: React.FC = () => {
             <span>
               PromptWars 2026: <strong>Recruitment &amp; HR Verification</strong>
             </span>
-            <small className="text-muted">Client-Side Zero-Knowledge Privacy Architecture</small>
+            <small className="text-muted">Client-Side Privacy Architecture</small>
           </div>
         </div>
       </header>
@@ -97,10 +180,11 @@ export const App: React.FC = () => {
       {tokenView.isOpen && (
         <div
           className="modal-backdrop"
-          onClick={() => setTokenView({ ...tokenView, isOpen: false })}
+          onClick={handleCloseModal}
           role="presentation"
         >
           <div
+            ref={modalRef}
             className="modal-card"
             role="dialog"
             aria-modal="true"
@@ -112,7 +196,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className="modal-close-btn"
-                onClick={() => setTokenView({ ...tokenView, isOpen: false })}
+                onClick={handleCloseModal}
                 aria-label="Close verification modal"
               >
                 ✕
@@ -124,6 +208,9 @@ export const App: React.FC = () => {
                 <div className="alert alert-info">
                   <strong>Link Verified:</strong> Access granted under candidate privacy consent.
                 </div>
+                <p className="demo-link-note text-muted text-sm" style={{ marginTop: '0.5rem', marginBottom: '1rem' }}>
+                  Tamper-evident demo link; no server authentication.
+                </p>
                 <div className="audit-specs-list" style={{ marginTop: '1rem' }}>
                   <div className="spec-row">
                     <span className="spec-label">Candidate Name:</span>
@@ -168,6 +255,9 @@ export const App: React.FC = () => {
             ) : (
               <div className="alert alert-danger" role="alert">
                 <strong>Access Denied:</strong> {tokenView.reason || 'Invalid or expired token.'}
+                <p className="demo-link-note text-muted text-sm" style={{ marginTop: '0.5rem' }}>
+                  Tamper-evident demo link; no server authentication.
+                </p>
               </div>
             )}
 
@@ -175,7 +265,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className="btn-primary"
-                onClick={() => setTokenView({ ...tokenView, isOpen: false })}
+                onClick={handleCloseModal}
               >
                 Close View
               </button>
@@ -192,7 +282,7 @@ export const App: React.FC = () => {
             officialDomains={state.officialDomains}
             blacklistEntries={state.blacklistEntries}
             fraudReports={state.fraudReports}
-            onSaveOffer={addOffer}
+            onSaveOffer={upsertOffer}
             onUpdateConsent={updateConsent}
             onCreateLink={createLink}
           />
@@ -223,7 +313,7 @@ export const App: React.FC = () => {
         <div className="footer-container">
           <div>
             <strong>OfferTrust Portal</strong> &copy; PromptWars 2026. Cryptographically verifiable,
-            zero-knowledge candidate privacy.
+            client-side candidate privacy.
           </div>
           <div>
             <span>Status: Verified Local Engine (Web Crypto ECDSA + SHA-256)</span>

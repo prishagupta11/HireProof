@@ -160,4 +160,60 @@ describe('Blacklist & Fraud Intelligence Ledger', () => {
     expect(isBlacklisted('Recruiter@FakeCorp.com', state.entries).isListed).toBe(true);
     expect(isBlacklisted('other@legit.com', state.entries).isListed).toBe(false);
   });
+
+  it('regression: exact matching only (no substring matching for a, net, corp, apex) and HR report is Under Review', () => {
+    const state: BlacklistState = {
+      entries: [
+        {
+          target: 'recruiter@fakecorp.com',
+          targetType: 'email',
+          status: 'Verified Fraud',
+          reportCount: 3,
+          evidenceHashes: [sampleHash1],
+          reports: [],
+          ecosystemRisk: 90,
+          lastUpdated: new Date().toISOString(),
+        },
+        {
+          target: 'Apex Global Placements',
+          targetType: 'company',
+          status: 'Verified Fraud',
+          reportCount: 3,
+          evidenceHashes: [sampleHash2],
+          reports: [],
+          ecosystemRisk: 90,
+          lastUpdated: new Date().toISOString(),
+        },
+      ],
+      reports: [],
+    };
+
+    // Substrings must NOT match
+    expect(isBlacklisted('a', state.entries).isListed).toBe(false);
+    expect(isBlacklisted('net', state.entries).isListed).toBe(false);
+    expect(isBlacklisted('corp', state.entries).isListed).toBe(false);
+    expect(isBlacklisted('apex', state.entries).isListed).toBe(false);
+    expect(isBlacklisted('fakecorp', state.entries).isListed).toBe(false);
+
+    // Exact matches MUST match (case-insensitive and trimmed)
+    expect(isBlacklisted('  recruiter@fakecorp.com  ', state.entries).isListed).toBe(true);
+    expect(isBlacklisted('RECRUITER@FAKECORP.COM', state.entries).isListed).toBe(true);
+    expect(isBlacklisted('Apex Global Placements', state.entries).isListed).toBe(true);
+    expect(isBlacklisted('apex global placements', state.entries).isListed).toBe(true);
+
+    // Report submitted by role 'hr' goes to Under Review (not Verified Fraud)
+    const hrReport = submitFraudReport(
+      {
+        target: 'new-suspect@domain.com',
+        targetType: 'email',
+        reason: 'HR observed fraudulent activity',
+        evidenceHash: sampleHash3,
+        reporterRole: 'hr',
+      },
+      initialState
+    );
+
+    expect(hrReport.success).toBe(true);
+    expect(hrReport.updatedState.entries[0].status).toBe('Under Review');
+  });
 });

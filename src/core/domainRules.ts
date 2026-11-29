@@ -5,6 +5,13 @@
  */
 
 import type { Finding } from '../types';
+import {
+  PENALTY_FREE_MAIL,
+  PENALTY_LOOKALIKE_DOMAIN,
+  PENALTY_DOMAIN_MISMATCH,
+  PENALTY_RECRUITER_EMAIL_MISSING,
+  PENALTY_RECRUITER_EMAIL_INVALID,
+} from './detection';
 
 export const FREE_EMAIL_DOMAINS = new Set([
   'gmail.com',
@@ -32,6 +39,46 @@ const HOMOGLYPH_MAP: Record<string, string> = {
   '5': 's',
 };
 
+const KNOWN_PUBLIC_SUFFIXES = [
+  'co.in',
+  'com.in',
+  'net.in',
+  'org.in',
+  'gen.in',
+  'firm.in',
+  'ind.in',
+  'com',
+  'in',
+  'org',
+  'net',
+  'io',
+  'co',
+  'ai',
+  'dev',
+  'app',
+  'info',
+  'biz',
+  'edu',
+  'gov',
+];
+
+const HYPHENATED_LOOKALIKE_TOKENS = new Set([
+  'hr',
+  'careers',
+  'career',
+  'jobs',
+  'job',
+  'talent',
+  'recruit',
+  'recruitment',
+  'recruiter',
+  'hiring',
+  'mail',
+]);
+
+const MIN_LENGTH_LEVENSHTEIN_ONE = 6;
+const MIN_LENGTH_LEVENSHTEIN_TWO = 9;
+
 /**
  * Extracts the lowercase domain name from an email address.
  *
@@ -58,11 +105,9 @@ export function normalizeHomoglyphs(str: string): string {
     return '';
   }
   let s = str.toLowerCase().replace(/-/g, '');
-  // Digits to characters
   for (const [digit, char] of Object.entries(HOMOGLYPH_MAP)) {
     s = s.split(digit).join(char);
   }
-  // Common visual combinations
   s = s.replace(/rn/g, 'm').replace(/vv/g, 'w');
   return s;
 }
@@ -86,9 +131,9 @@ export function levenshteinDistance(a: string, b: string): number {
     for (let j = 1; j <= n; j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
       dp[i][j] = Math.min(
-        dp[i - 1][j] + 1, // deletion
-        dp[i][j - 1] + 1, // insertion
-        dp[i - 1][j - 1] + cost // substitution
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + cost
       );
     }
   }
@@ -97,52 +142,91 @@ export function levenshteinDistance(a: string, b: string): number {
 }
 
 /**
- * Extracts the primary registrable label from a domain (e.g. "google" from "google.com" or "g00gle-hr.com").
+ * Splits a domain into its primary label and public suffix.
+ * Ignoring known multi-level suffixes like co.in, com, net...
  *
  * @param domain - Full domain name.
- * @returns Registrable label.
+ * @returns Object with label and suffix.
  */
-export function getRegistrableLabel(domain: string): string {
-  const parts = domain.toLowerCase().split('.');
-  return parts[0] || '';
+export function splitDomainLabel(domain: string): { label: string; suffix: string } {
+  const clean = domain.trim().toLowerCase();
+  for (const suffix of KNOWN_PUBLIC_SUFFIXES) {
+    if (clean.endsWith('.' + suffix)) {
+      const label = clean.slice(0, -(suffix.length + 1));
+      return { label, suffix };
+    }
+  }
+  const parts = clean.split('.');
+  return { label: parts[0] || clean, suffix: parts.slice(1).join('.') };
 }
 
 /**
  * Determines whether an email domain is an impersonation or lookalike of an official domain.
- * Evaluates homoglyph normalization and Levenshtein distance <= 2 on the registrable label.
+ * Rules:
+ * (a) Subdomains of official domains (careers.google.com) are NEVER lookalikes.
+ * (b) Homoglyph-normalized label equals official label (and domain is not official or subdomain).
+ * (c) Label is official label plus a hyphenated token like hr, careers, jobs, talent, recruit, hiring, mail.
+ * (d) Fuzzy Levenshtein only when official label has >= 6 chars (dist <= 1; dist <= 2 when >= 9 chars).
  *
  * @param emailDomain - Domain found in recruiter email.
  * @param officialDomain - Official authorized domain of the company.
- * @returns True if lookalike detected and not identical.
+ * @returns True if lookalike detected.
  */
 export function isLookalikeDomain(emailDomain: string, officialDomain: string): boolean {
   const eDomain = emailDomain.trim().toLowerCase();
   const oDomain = officialDomain.trim().toLowerCase();
 
-  // If identical, it is an authorized authentic domain, NOT a lookalike
-  if (eDomain === oDomain) {
+  // If exact match or legitimate subdomain (e.g. careers.google.com of google.com), never a lookalike
+  if (eDomain === oDomain || eDomain.endsWith('.' + oDomain)) {
     return false;
   }
 
-  const eLabel = getRegistrableLabel(eDomain);
-  const oLabel = getRegistrableLabel(oDomain);
+  const { label: eLabel } = splitDomainLabel(eDomain);
+  const { label: oLabel } = splitDomainLabel(oDomain);
+
+  // If un-normalized labels are identical, this is a legitimate regional domain (e.g. google.co.in vs google.com)
+  if (eLabel === oLabel) {
+    return false;
+  }
 
   const normELabel = normalizeHomoglyphs(eLabel);
   const normOLabel = normalizeHomoglyphs(oLabel);
 
-  // If normalized labels match identically (e.g. "g00gle" -> "google")
+  // Rule (b): Normalized label equals official label (e.g. g00gle.com -> google, rnicrosoft.com -> microsoft)
   if (normELabel === normOLabel) {
     return true;
   }
 
-  // If email domain has extra suffixes like "-hr", "-careers", "-jobs" while base is lookalike
-  if (normELabel.startsWith(normOLabel) || normELabel.includes(normOLabel)) {
-    return true;
+  // Rule (c): Label is official label plus a hyphenated token like hr, careers, jobs, talent, recruit, hiring, mail
+  if (eLabel.includes('-')) {
+    const segments = eLabel.split('-');
+    if (segments.length === 2) {
+      const [first, second] = segments;
+      const normFirst = normalizeHomoglyphs(first);
+      const normSecond = normalizeHomoglyphs(second);
+
+      if (normFirst === normOLabel && HYPHENATED_LOOKALIKE_TOKENS.has(second)) {
+        return true;
+      }
+      if (normSecond === normOLabel && HYPHENATED_LOOKALIKE_TOKENS.has(first)) {
+        return true;
+      }
+    }
   }
 
-  // Levenshtein distance check on normalized labels
-  const dist = levenshteinDistance(normELabel, normOLabel);
-  return dist > 0 && dist <= 2;
+  // Rule (d): Fuzzy Levenshtein only when official label has >= 6 characters
+  const officialLen = normOLabel.length;
+  if (officialLen >= MIN_LENGTH_LEVENSHTEIN_ONE) {
+    const dist = levenshteinDistance(normELabel, normOLabel);
+    if (officialLen >= MIN_LENGTH_LEVENSHTEIN_TWO && dist > 0 && dist <= 2) {
+      return true;
+    }
+    if (officialLen >= MIN_LENGTH_LEVENSHTEIN_ONE && dist === 1) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -150,8 +234,8 @@ export function isLookalikeDomain(emailDomain: string, officialDomain: string): 
  *
  * @param email - Recruiter email address.
  * @param company - Claimed company name.
- * @param officialDomains - Map or array of official domain records.
- * @returns Finding object detailing security assessment or null if neutral.
+ * @param officialDomains - Map of official domain records.
+ * @returns Finding object detailing security assessment.
  */
 export function evaluateRecruiterDomain(
   email: string | null,
@@ -162,7 +246,7 @@ export function evaluateRecruiterDomain(
     return {
       ruleId: 'RECRUITER_EMAIL_MISSING',
       severity: 'warn',
-      pointsDeducted: 10,
+      pointsDeducted: PENALTY_RECRUITER_EMAIL_MISSING,
       message: 'Recruiter email address could not be identified from the offer text.',
     };
   }
@@ -172,17 +256,17 @@ export function evaluateRecruiterDomain(
     return {
       ruleId: 'RECRUITER_EMAIL_INVALID',
       severity: 'critical',
-      pointsDeducted: 30,
+      pointsDeducted: PENALTY_RECRUITER_EMAIL_INVALID,
       message: `Invalid recruiter email format: "${email}".`,
     };
   }
 
-  // 1. Free-mail check
+  // 1. Free-mail check (severity: warn per verdict calibration)
   if (FREE_EMAIL_DOMAINS.has(domain)) {
     return {
       ruleId: 'DOMAIN_FREE_MAIL',
-      severity: 'critical',
-      pointsDeducted: 35,
+      severity: 'warn',
+      pointsDeducted: PENALTY_FREE_MAIL,
       message: `Recruiter uses a free public email provider (@${domain}) instead of an official corporate domain.`,
     };
   }
@@ -201,7 +285,7 @@ export function evaluateRecruiterDomain(
         return {
           ruleId: 'DOMAIN_LOOKALIKE',
           severity: 'critical',
-          pointsDeducted: 45,
+          pointsDeducted: PENALTY_LOOKALIKE_DOMAIN,
           message: `Suspicious lookalike domain detected: "@${domain}" mimics official corporate domain "@${officialDomain}" (${registeredCompany}).`,
         };
       }
@@ -226,7 +310,7 @@ export function evaluateRecruiterDomain(
     return {
       ruleId: 'DOMAIN_MISMATCH',
       severity: 'warn',
-      pointsDeducted: 30,
+      pointsDeducted: PENALTY_DOMAIN_MISMATCH,
       message: `Domain mismatch: "@${domain}" is not in the registered domain whitelist for ${companyKey} (${companyOfficialList.join(', ')}).`,
     };
   }

@@ -9,6 +9,7 @@ import type { CompensationBenchmark, Finding } from '../types';
 export const MAX_COMPENSATION_MULTIPLIER = 2.5;
 export const MIN_COMPENSATION_MULTIPLIER = 0.4;
 export const COMPENSATION_OUTLIER_PENALTY = 20;
+export const PENALTY_COMPENSATION_OUTLIER = 20;
 
 export const BENCHMARKS: CompensationBenchmark[] = [
   { role: 'Software Engineer', minLpa: 6, medianLpa: 16, maxLpa: 35, sampleCount: 1420 },

@@ -4,7 +4,7 @@
  * inspecting explainable trust findings, and configuring granular privacy consent.
  */
 
-import React, { useState, useId, useCallback } from 'react';
+import React, { useState, useId, useCallback, useRef } from 'react';
 import type {
   ExpiringLink,
   OfferItem,
@@ -14,12 +14,14 @@ import type {
 } from '../types';
 import { sha256Hex, normalizeOfferText } from '../core/hash';
 import { extractMetadata } from '../core/extractMetadata';
-import { sanitizeOfferInput } from '../core/sanitize';
+import { cleanOfferText, MAX_OFFER_TEXT_LENGTH } from '../core/sanitize';
 import { runVerification } from '../core/detection';
 import { DEFAULT_CONSENT_SETTINGS } from '../core/consent';
 import { DEMO_SCENARIOS, type DemoScenario } from '../data/seed';
 import { TrustBadge } from './TrustBadge';
 import { ConsentPanel } from './ConsentPanel';
+
+const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 interface CandidatePortalProps {
   existingOffers: OfferItem[];
@@ -40,13 +42,25 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
   onUpdateConsent,
   onCreateLink,
 }) => {
+  // Stable draft ID per intake session / demo load
+  const [draftId, setDraftId] = useState<string>(() => `draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+
   const [candidateName, setCandidateName] = useState<string>('Aarav Sharma');
   const [rawText, setRawText] = useState<string>('');
   const [fileName, setFileName] = useState<string>('');
   const [fileType, setFileType] = useState<'text' | 'pdf'>('text');
   const [offerHash, setOfferHash] = useState<string>('');
   const [pdfNote, setPdfNote] = useState<string>('');
+  const [fileError, setFileError] = useState<string>('');
+  const [lengthWarning, setLengthWarning] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
+
+  // Copy feedback states
+  const [copiedId, setCopiedId] = useState<boolean>(false);
+  const [copiedHash, setCopiedHash] = useState<boolean>(false);
+
+  // Request counter to guard async hashing against out-of-order race conditions
+  const hashRequestIdRef = useRef<number>(0);
 
   // Editable metadata state
   const [company, setCompany] = useState<string>('');
@@ -55,6 +69,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
   const [bonusLpa, setBonusLpa] = useState<string>('');
   const [recruiterEmail, setRecruiterEmail] = useState<string>('');
   const [issueDate, setIssueDate] = useState<string>('');
+  const [joiningDate, setJoiningDate] = useState<string>('');
 
   // Active verified offer state
   const [currentOffer, setCurrentOffer] = useState<OfferItem | null>(null);
@@ -62,110 +77,173 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
 
   const hashInputId = useId();
 
+  // Asynchronously compute hash while discarding out-of-order stale requests
+  const computeAndSetHash = useCallback(async (text: string) => {
+    const currentReqId = ++hashRequestIdRef.current;
+    if (!text.trim()) {
+      setOfferHash('');
+      return;
+    }
+    const normalized = normalizeOfferText(text);
+    const hash = await sha256Hex(normalized);
+    if (currentReqId === hashRequestIdRef.current) {
+      setOfferHash(hash);
+    }
+  }, []);
+
   // Load predefined demo scenarios for 2-minute judge walkthrough
   const handleLoadDemo = useCallback(
     async (scenario: DemoScenario) => {
+      const newDraftId = `draft-${Date.now()}-${scenario.id}`;
+      setDraftId(newDraftId);
       setCandidateName(scenario.candidateName);
       setFileName(scenario.fileName);
       setFileType('text');
       setPdfNote('');
+      setFileError('');
+      setLengthWarning('');
 
-      const cleanText = sanitizeOfferInput(scenario.rawText);
-      setRawText(cleanText);
+      // Keep original offer text exactly as defined
+      setRawText(scenario.rawText);
 
-      const normalized = normalizeOfferText(cleanText);
-      const computedHash = await sha256Hex(normalized);
-      setOfferHash(computedHash);
+      // Guarded async hash computation
+      await computeAndSetHash(scenario.rawText);
 
-      // Auto-extract metadata
-      const extracted = extractMetadata(cleanText);
+      // Auto-extract metadata from raw text
+      const extracted = extractMetadata(scenario.rawText);
       setCompany(extracted.company || '');
       setRole(extracted.role || '');
       setBaseCtcLpa(extracted.baseCtcLpa !== null ? String(extracted.baseCtcLpa) : '');
       setBonusLpa(extracted.bonusLpa !== null ? String(extracted.bonusLpa) : '');
       setRecruiterEmail(extracted.recruiterEmail || '');
       setIssueDate(extracted.issueDate || '');
+      setJoiningDate(extracted.joiningDate || '');
 
       setVerificationResult(null);
       setCurrentOffer(null);
     },
-    []
+    [computeAndSetHash]
   );
 
-  // File upload handler (.txt or .pdf)
+  // File upload handler (.txt or .pdf) with size, error and extension guards
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    setFileError('');
+    setPdfNote('');
+    setLengthWarning('');
+
+    // 1. File size limit check (5 MB)
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      setFileError('File exceeds 5 MB limit. Please select a smaller document.');
+      return;
+    }
+
+    // 2. Extension validation
+    const lowerName = file.name.toLowerCase();
+    const isTxt = lowerName.endsWith('.txt') || file.type === 'text/plain';
+    const isPdf = lowerName.endsWith('.pdf') || file.type === 'application/pdf';
+
+    if (!isTxt && !isPdf) {
+      setFileError('Unsupported file type. Please upload a .txt or .pdf document.');
+      return;
+    }
+
     setIsProcessing(true);
     setFileName(file.name);
+    const newDraftId = `draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setDraftId(newDraftId);
 
-    if (file.type === 'application/pdf' || file.name.endsWith('.pdf')) {
-      // PDF: Hash raw bytes as-is; text extraction out of scope
-      setFileType('pdf');
-      const buffer = await file.arrayBuffer();
-      const rawByteHash = await sha256Hex(buffer);
-      setOfferHash(rawByteHash);
-      setPdfNote(
-        'Note: PDF binary raw bytes have been cryptographically hashed. In accordance with architectural boundaries, PDF text extraction is out of scope. Please paste or verify key fields manually below.'
-      );
-      setIsProcessing(false);
-    } else {
-      // Text file
-      setFileType('text');
-      setPdfNote('');
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        const text = String(event.target?.result || '');
-        const clean = sanitizeOfferInput(text);
-        setRawText(clean);
-
-        const normalized = normalizeOfferText(clean);
-        const hash = await sha256Hex(normalized);
-        setOfferHash(hash);
-
-        const extracted = extractMetadata(clean);
-        setCompany(extracted.company || '');
-        setRole(extracted.role || '');
-        setBaseCtcLpa(extracted.baseCtcLpa !== null ? String(extracted.baseCtcLpa) : '');
-        setBonusLpa(extracted.bonusLpa !== null ? String(extracted.bonusLpa) : '');
-        setRecruiterEmail(extracted.recruiterEmail || '');
-        setIssueDate(extracted.issueDate || '');
-
+    try {
+      if (isPdf) {
+        setFileType('pdf');
+        const buffer = await file.arrayBuffer();
+        const rawByteHash = await sha256Hex(buffer);
+        setOfferHash(rawByteHash);
+        setPdfNote(
+          'Note: PDF binary raw bytes have been cryptographically hashed. In accordance with architectural boundaries, PDF text extraction is out of scope. Please paste or verify key fields manually below.'
+        );
         setIsProcessing(false);
-      };
-      reader.readAsText(file);
+      } else {
+        setFileType('text');
+        const reader = new FileReader();
+
+        reader.onerror = () => {
+          setFileError('Failed to read file from disk. Please check permissions or try again.');
+          setIsProcessing(false);
+        };
+
+        reader.onload = async (event) => {
+          try {
+            const raw = String(event.target?.result || '');
+            const cleaned = cleanOfferText(raw);
+            if (raw.length > MAX_OFFER_TEXT_LENGTH) {
+              setLengthWarning('Offer text exceeds maximum 50,000 characters limit. Content has been truncated.');
+            }
+
+            setRawText(cleaned);
+            await computeAndSetHash(cleaned);
+
+            const extracted = extractMetadata(cleaned);
+            setCompany(extracted.company || '');
+            setRole(extracted.role || '');
+            setBaseCtcLpa(extracted.baseCtcLpa !== null ? String(extracted.baseCtcLpa) : '');
+            setBonusLpa(extracted.bonusLpa !== null ? String(extracted.bonusLpa) : '');
+            setRecruiterEmail(extracted.recruiterEmail || '');
+            setIssueDate(extracted.issueDate || '');
+            setJoiningDate(extracted.joiningDate || '');
+          } catch {
+            setFileError('An unexpected error occurred while parsing the text file.');
+          } finally {
+            setIsProcessing(false);
+          }
+        };
+
+        reader.readAsText(file);
+      }
+    } catch {
+      setFileError('Failed to process file.');
+      setIsProcessing(false);
     }
   };
 
+  // Textarea input: Preserve exact raw user keystrokes without entity encoding
   const handleTextChange = async (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const val = sanitizeOfferInput(e.target.value);
-    setRawText(val);
+    const raw = e.target.value;
+
+    if (raw.length > MAX_OFFER_TEXT_LENGTH) {
+      setLengthWarning('Offer text exceeds maximum 50,000 characters limit. Content has been truncated.');
+    } else {
+      setLengthWarning('');
+    }
+
+    const cleaned = cleanOfferText(raw);
+    setRawText(cleaned);
     setFileType('text');
     setPdfNote('');
+    setFileError('');
 
-    if (val.trim()) {
-      const normalized = normalizeOfferText(val);
-      const hash = await sha256Hex(normalized);
-      setOfferHash(hash);
+    await computeAndSetHash(cleaned);
 
-      const extracted = extractMetadata(val);
+    if (cleaned.trim()) {
+      const extracted = extractMetadata(cleaned);
       if (extracted.company) setCompany(extracted.company);
       if (extracted.role) setRole(extracted.role);
       if (extracted.baseCtcLpa !== null) setBaseCtcLpa(String(extracted.baseCtcLpa));
       if (extracted.bonusLpa !== null) setBonusLpa(String(extracted.bonusLpa));
       if (extracted.recruiterEmail) setRecruiterEmail(extracted.recruiterEmail);
       if (extracted.issueDate) setIssueDate(extracted.issueDate);
-    } else {
-      setOfferHash('');
+      if (extracted.joiningDate) setJoiningDate(extracted.joiningDate);
     }
   };
 
   const handleRunVerification = async () => {
-    if (!offerHash) {
+    let activeHash = offerHash;
+    if (!activeHash) {
       if (rawText.trim()) {
-        const h = await sha256Hex(normalizeOfferText(rawText));
-        setOfferHash(h);
+        activeHash = await sha256Hex(normalizeOfferText(rawText));
+        setOfferHash(activeHash);
       } else {
         return;
       }
@@ -178,6 +256,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
       bonusLpa: bonusLpa ? parseFloat(bonusLpa) : null,
       recruiterEmail: recruiterEmail.trim() || null,
       issueDate: issueDate.trim() || null,
+      joiningDate: joiningDate.trim() || null,
       confidence: {},
     };
 
@@ -188,11 +267,13 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
       fraudReports,
     };
 
+    // Pass stable draftId so re-running verification never false-matches itself
     const result = runVerification(
       {
         rawText,
-        offerHash,
+        offerHash: activeHash,
         metadata,
+        offerId: draftId,
       },
       context
     );
@@ -200,20 +281,34 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
     setVerificationResult(result);
 
     const newOffer: OfferItem = {
-      id: `offer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: draftId,
       candidateName: candidateName.trim() || 'Anonymous Candidate',
       rawText,
-      offerHash,
+      offerHash: activeHash,
       fileType,
       fileName: fileName || (fileType === 'pdf' ? 'Uploaded_Document.pdf' : 'Pasted_Offer.txt'),
       metadata,
-      consent: DEFAULT_CONSENT_SETTINGS,
+      consent: currentOffer?.consent || DEFAULT_CONSENT_SETTINGS,
       verificationResult: result,
-      createdAt: new Date().toISOString(),
+      createdAt: currentOffer?.createdAt || new Date().toISOString(),
     };
 
     setCurrentOffer(newOffer);
     onSaveOffer(newOffer);
+  };
+
+  const copyToClipboard = (text: string, type: 'id' | 'hash') => {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text).then(() => {
+        if (type === 'id') {
+          setCopiedId(true);
+          setTimeout(() => setCopiedId(false), 2000);
+        } else {
+          setCopiedHash(true);
+          setTimeout(() => setCopiedHash(false), 2000);
+        }
+      });
+    }
   };
 
   return (
@@ -262,7 +357,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
             </div>
 
             <div className="form-group">
-              <label htmlFor="offer-file-upload">Upload Offer Document (.txt or .pdf)</label>
+              <label htmlFor="offer-file-upload">Upload Offer Document (.txt or .pdf, max 5 MB)</label>
               <input
                 id="offer-file-upload"
                 type="file"
@@ -270,6 +365,18 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
                 onChange={handleFileUpload}
               />
             </div>
+
+            {fileError && (
+              <div className="alert alert-danger" role="alert">
+                <strong>Upload Error:</strong> {fileError}
+              </div>
+            )}
+
+            {lengthWarning && (
+              <div className="alert alert-warning" role="alert">
+                <strong>Notice:</strong> {lengthWarning}
+              </div>
+            )}
 
             {pdfNote && (
               <div className="alert alert-info" role="status">
@@ -379,6 +486,17 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
                   placeholder="e.g. 15/03/2026"
                 />
               </div>
+
+              <div className="form-group">
+                <label htmlFor="meta-joining-date">Joining Date</label>
+                <input
+                  id="meta-joining-date"
+                  type="text"
+                  value={joiningDate}
+                  onChange={(e) => setJoiningDate(e.target.value)}
+                  placeholder="e.g. 01/05/2026"
+                />
+              </div>
             </div>
 
             <div className="verify-action-block">
@@ -396,7 +514,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
       </section>
 
       {/* Verification Results Section */}
-      {verificationResult && (
+      {verificationResult && currentOffer && (
         <section
           className="verification-results-section"
           aria-labelledby="results-heading"
@@ -414,6 +532,34 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
             </div>
             <div className="verdict-banner">
               <TrustBadge status={verificationResult.verdict} size="large" />
+            </div>
+          </div>
+
+          {/* Offer ID and Full Hash Display with Copy Buttons */}
+          <div className="offer-identifiers-banner">
+            <div className="identifier-row">
+              <span className="identifier-label">Offer ID:</span>
+              <code className="font-mono identifier-code">{currentOffer.id}</code>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={() => copyToClipboard(currentOffer.id, 'id')}
+                aria-label="Copy Offer ID to clipboard"
+              >
+                {copiedId ? '✓ Copied ID' : 'Copy ID'}
+              </button>
+            </div>
+            <div className="identifier-row">
+              <span className="identifier-label">Full SHA-256 Fingerprint:</span>
+              <code className="font-mono identifier-code hash-wrap">{currentOffer.offerHash}</code>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={() => copyToClipboard(currentOffer.offerHash, 'hash')}
+                aria-label="Copy full SHA-256 hash to clipboard"
+              >
+                {copiedHash ? '✓ Copied Hash' : 'Copy Hash'}
+              </button>
             </div>
           </div>
 
@@ -477,16 +623,14 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
           </div>
 
           {/* Granular Privacy Consent Panel for Verified Offer */}
-          {currentOffer && (
-            <ConsentPanel
-              offer={currentOffer}
-              onUpdateConsent={(id, c) => {
-                onUpdateConsent(id, c);
-                setCurrentOffer({ ...currentOffer, consent: c });
-              }}
-              onCreateLink={onCreateLink}
-            />
-          )}
+          <ConsentPanel
+            offer={currentOffer}
+            onUpdateConsent={(id, c) => {
+              onUpdateConsent(id, c);
+              setCurrentOffer({ ...currentOffer, consent: c });
+            }}
+            onCreateLink={onCreateLink}
+          />
         </section>
       )}
     </div>

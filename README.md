@@ -31,7 +31,7 @@ OfferTrust employs a deterministic, multi-layer decision-making pipeline designe
 flowchart TD
     Start["Offer Ingestion (Text / PDF Raw Bytes)"] --> Normalize["Cosmetic Text Normalization"]
     Normalize --> Hash["Compute Deterministic SHA-256 Hex Digest"]
-    Hash --> DupCheck{"Exact Duplicate in Repository?"}
+    Hash --> DupCheck{"Exact Duplicate in Repository?<br/>(Excluding Current Draft ID)"}
     
     DupCheck -- Yes --> FlagDup["Verdict: 'Duplicate'<br/>Score Capped at 10 pts<br/>(-90 Penalty)"]
     DupCheck -- No --> BaseScore["Start at Initial Score: 100 pts"]
@@ -42,8 +42,13 @@ flowchart TD
     ClauseEval --> BlacklistEval["Blacklist & Community Intelligence Check"]
     BlacklistEval --> EcoRisk["Community Ecosystem Risk Scoring"]
     
-    EcoRisk --> SumDeductions["Sum Points Deducted & Clamp (0 - 100)"]
-    SumDeductions --> BandCheck{"Evaluate Score Bands"}
+    EcoRisk --> SumDeductions["Sum Points Deducted & Apply Severity Caps"]
+    SumDeductions --> CapCheck{"Severity Cap Applied?"}
+    CapCheck -- "Critical Finding" --> CapHighRisk["Score Capped at 39 pts<br/>SEVERITY_CAP Finding Added"]
+    CapCheck -- "Single Deduction &gt;= 20 pts" --> CapCaution["Score Capped at 74 pts<br/>SEVERITY_CAP Finding Added"]
+    CapCheck -- "No Cap" --> BandCheck{"Evaluate Score Bands"}
+    CapHighRisk --> BandCheck
+    CapCaution --> BandCheck
     
     BandCheck -- "Score >= 75" --> Genuine["Verdict: 'Likely Genuine' (Green)"]
     BandCheck -- "40 <= Score < 75" --> Caution["Verdict: 'Caution' (Amber)"]
@@ -59,23 +64,24 @@ flowchart TD
 
 | Rule ID | Severity | Weight / Penalty | Evaluation Criteria |
 | :--- | :--- | :--- | :--- |
-| `EXACT_DUPLICATE_HASH` | `critical` | **-90 pts** (Capped at 10) | Identical SHA-256 offer hash exists in portal database. |
-| `DOMAIN_LOOKALIKE` | `critical` | **-45 pts** | Homoglyph typosquatting (e.g. `g00gle`, `rn->m`, `0->o`) or Levenshtein distance &le; 2 on registrable domain label. |
+| `EXACT_DUPLICATE_HASH` | `critical` | **-90 pts** (Capped at 10) | Identical SHA-256 offer hash exists in portal database (excluding current draft ID). |
+| `DOMAIN_LOOKALIKE` | `critical` | **-45 pts** | Homoglyph typosquatting (e.g. `g00gle`, `rn->m`, `0->o`), hyphenated recruiter tokens (`google-hr.com`), or Levenshtein distance &le; 2 on registrable domain label. Subdomains (e.g. `careers.google.com`) and legitimate regional domains (`google.co.in`) are not flagged. |
 | `DOMAIN_FREE_MAIL` | `critical` | **-35 pts** | Recruiter uses public free email provider (e.g., `@gmail.com`, `@yahoo.com`, `@protonmail.com`). |
 | `DOMAIN_MISMATCH` | `warn` | **-30 pts** | Domain is valid corporate format but does not match authorized registry for claimed company. |
-| `BLACKLIST_VERIFIED_FRAUD` | `critical` | **-60 pts** | Recruiter email or company confirmed as Verified Fraud on community transparency ledger. |
-| `BLACKLIST_UNDER_REVIEW` | `warn` | **-25 pts** | Recruiter email or company under active review with community incident reports. |
+| `BLACKLIST_VERIFIED_FRAUD` | `critical` | **-60 pts** | Recruiter email or company confirmed as Verified Fraud on community transparency ledger (exact match). |
+| `BLACKLIST_UNDER_REVIEW` | `warn` | **-25 pts** | Recruiter email or company under active review with community incident reports (exact match). |
 | `COMPENSATION_OUTLIER_HIGH` | `warn` | **-20 pts** | Base CTC &gt; 2.5x regional median for role (classic advance-fee scam bait). |
 | `COMPENSATION_OUTLIER_LOW` | `warn` | **-20 pts** | Base CTC &lt; 0.4x regional median for role (sub-standard / predatory employment). |
 | `MISSING_CONTRACT_CLAUSES` | `warn` / `info`| **-5 pts per clause** (Max -25) | Evaluates 7 statutory clauses (Probation, Notice, Joining Date, Termination, Signatory, Breakup, BGV). |
 | `COMMUNITY_ECOSYSTEM_RISK` | `warn` | **Up to -15 pts** | Proportional score deduction derived from crowdsourced incident reports `Math.round(risk * 0.15)`. |
+| `SEVERITY_CAP` | `warn` / `critical` | Variable | Enforces calibrated score ceilings: any critical finding caps score at 39 (High Risk); any single deduction &ge; 20 caps score at 74 (Caution). Added as a finding so deduction sum equals 100 - score. |
 
-### Verdict Bands
+### Verdict Bands & Calibration
 
-- **Likely Genuine** (`Score >= 75`): High-confidence authentic offer with verified corporate domain matching, realistic compensation, and standard statutory clauses.
-- **Caution** (`40 <= Score < 74`): Moderate suspicion requiring scrutiny (e.g., free email domain, missing legal clauses, or minor compensation anomalies).
-- **High Risk** (`Score < 40`): Critical threats detected (typosquatting lookalike domain, confirmed blacklist match, or compounded critical penalties).
-- **Duplicate** (Cap `10`): Duplicate offer letter fingerprint detected in portal records.
+- **Likely Genuine** (`Score >= 75`): High-confidence authentic offer with verified corporate domain matching, realistic compensation, and standard statutory clauses. (Demo Scenarios 1 & 2)
+- **Caution** (`40 <= Score <= 74`): Moderate suspicion requiring scrutiny (e.g., free email domain, missing legal clauses, or compensation anomalies). (Demo Scenarios 3 & 5)
+- **High Risk** (`Score < 40`): Critical threats detected (typosquatting lookalike domain, confirmed blacklist match, or compounded critical penalties). (Demo Scenario 4)
+- **Duplicate** (Cap `10`): Duplicate offer letter fingerprint detected in portal records. (Demo Scenario 6)
 
 ### Blacklist Escalation Logic
 
@@ -220,7 +226,7 @@ sequenceDiagram
 
 ## Security Measures
 
-- **Zero-XSS Sanitization**: All user inputs and offer letters pass through `sanitizeText()` which strips HTML tags and control characters, escapes HTML entities, and enforces length boundaries. Never uses `dangerouslySetInnerHTML`.
+- **Zero-XSS Sanitization**: User-typed offer letters and file uploads are preserved verbatim without entity corruption, with non-printable control characters stripped and length capped at 50,000 characters. Form fields (names, company, email, report reasons) pass through `sanitizeText()` which strips HTML tags and control characters without entity encoding (as React automatically escapes strings during render). Never uses `dangerouslySetInnerHTML`.
 - **Non-Extractable Private Keys**: Verification keys generated via `crypto.subtle.generateKey` are marked `extractable: false`, preventing in-browser key theft.
 - **Zero Hardcoded Secrets**: Zero secrets or environment variables stored in repository; signing happens entirely at runtime via Web Crypto.
 - **Strict Content Security Policy (CSP)**: The Nginx container configuration enforces `default-src 'self'`, `frame-ancestors 'none'`, and blocks inline object rendering.
@@ -230,10 +236,10 @@ sequenceDiagram
 ## Accessibility Measures (WCAG AA Compliance)
 
 - **Semantic Landmarks**: Standard `<header>`, `<nav aria-label="Role switcher">`, `<main id="main">`, `<section>`, and `<footer>`.
-- **Keyboard Navigation**: Skip-to-content anchor, visible `:focus-visible` styling, full tab navigation across switches and modal dialogs.
-- **Modal Dialogs**: Implements `role="dialog"`, `aria-modal="true"`, focus trap, and Escape key listeners with focus restoration.
-- **Text-Inclusive Badges**: Status indicators never rely on color alone; every badge includes high-contrast text (&ge; 4.5:1 ratio) and distinct iconography.
-- **Live Screen-Reader Updates**: `aria-live="polite"` regions announce verification scoring and token link generations.
+- **Keyboard Navigation**: Skip-to-content anchor, visible `:focus-visible` styling, roving `tabIndex` on navigation tabs (`ArrowLeft`, `ArrowRight`, `Home`, `End`), and full tab navigation across switches and modal dialogs.
+- **Modal Dialogs**: Implements `role="dialog"`, `aria-modal="true"`, focus trap, and Escape key listeners with focus restoration. Dismissed state is tracked so dialogs do not re-open unexpectedly.
+- **Text-Inclusive Badges**: Status indicators never rely on color alone; every badge includes high-contrast text (&ge; 4.5:1 ratio, e.g. `--text-muted: #475569` and `#1e293b` on `#cbd5e1` disabled buttons) and distinct iconography.
+- **Live Screen-Reader Updates**: `aria-live="polite"` regions announce verification scoring, consent toggle confirmations ("Consent saved"), and token link generations.
 
 ---
 
@@ -253,15 +259,15 @@ npm run build
 ```
 
 ### Test Coverage Summary
-- **44 Test Cases across 8 Test Suites (60+ Assertions)**:
-  - `tests/detection.test.ts`: Duplicate hash detection, whitespace normalization invariance, genuine score bands (&ge;75), free-mail penalties (-35), lookalike penalties (-45), compensation outlier penalties (-20), missing clause deductions, blacklist deductions, clamping (0-100), and explainable deduction summing.
-  - `tests/consent.test.ts`: Name masking, joining date masking, benchmark-only privacy projection, PII leak protection, 128-bit cryptographic token uniqueness, TTL expiration denial, and invalid token rejection.
-  - `tests/blacklist.test.ts`: Evidence hash validation, duplicate report rejection, Under Review to Verified Fraud escalation at 3 reports, HR confirmation escalation, and case-insensitive lookups.
-  - `tests/domainRules.test.ts`: Domain parsing, homoglyph normalization (`0->o`, `1->l`, `3->e`, `5->s`, `rn->m`, `vv->w`, hyphen stripping), Levenshtein edit distance, lookalike detection, and whitelist matching.
-  - `tests/sanitize.test.ts`: `<script>` and `<img onerror>` payload neutralization, HTML escaping, length boundary enforcement, email validation, and multi-format money parsing.
+- **52 Test Cases across 8 Test Suites (100% Passing)**:
+  - `tests/detection.test.ts`: Re-verifying same draft ID immunity from self-duplicate matching, whitespace normalization invariance, genuine score bands (&ge;75), free-mail penalties (-35), lookalike penalties (-45), compensation outlier penalties (-20), missing clause deductions, exact blacklist deductions, clamping (0-100), severity caps (39 for critical, 74 for heavy deductions), and regression testing of all 6 demo scenarios proving `100 - sum(deductions) === trustScore`.
+  - `tests/consent.test.ts`: Name masking, joining date masking without affecting issue date, benchmark-only privacy projection, PII leak protection, 128-bit cryptographic token uniqueness, TTL expiration denial, cross-browser base64url payload encode/decode (`#verify=...`), and invalid token rejection.
+  - `tests/blacklist.test.ts`: Evidence hash validation, duplicate report rejection, Under Review to Verified Fraud escalation at 3 reports, HR confirmation escalation, and strict exact case-insensitive matching (no substring matches for 'a', 'net', 'corp', 'apex').
+  - `tests/domainRules.test.ts`: Domain parsing, homoglyph normalization (`0->o`, `1->l`, `3->e`, `5->s`, `rn->m`, `vv->w`, hyphen stripping), Levenshtein edit distance, lookalike detection, and whitelist matching (authentic subdomains like `careers.google.com` and regional domains like `google.co.in` are not flagged).
+  - `tests/sanitize.test.ts`: Typing round-trip preservation (`Company's R&D "Pvt" <hr@infosys.com>` stays byte-identical and extracts email), `<script>` and `<img onerror>` payload neutralization, HTML escaping avoidance, length boundary enforcement, email validation, and multi-format money parsing.
   - `tests/signing.test.ts`: ECDSA P-256 key generation, sign/verify roundtrip, tampered hash rejection, and digital signature tamper detection.
   - `tests/rbac.test.ts`: Role authorization matrix for candidate, hr, and auditor.
-  - `tests/app.test.tsx`: End-to-end integration test rendering `App`, switching roles, loading lookalike demo scenario, executing verification, and asserting high-risk badge and lookalike finding.
+  - `tests/app.test.tsx`: End-to-end integration test rendering `App`, switching roles, verifying lookalike demo scenario with High Risk badge and finding details, HR Verifier candidate masking, and public benchmarks excluding unverified or non-benchmark offers.
 
 ---
 

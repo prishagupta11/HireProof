@@ -39,6 +39,20 @@ describe('Domain Rules & Homoglyph Lookalike Detection', () => {
     expect(isLookalikeDomain('google.com', 'google.com')).toBe(false); // Exact match is legitimate
   });
 
+  it('regression: correctly differentiates legitimate domains vs lookalikes', () => {
+    // NOT flagged:
+    expect(isLookalikeDomain('google.co.in', 'google.com')).toBe(false);
+    expect(isLookalikeDomain('careers.google.com', 'google.com')).toBe(false);
+    expect(isLookalikeDomain('infosys.co.in', 'infosys.com')).toBe(false);
+    expect(isLookalikeDomain('metadata.com', 'google.com')).toBe(false);
+    expect(isLookalikeDomain('flipkartlogistics.com', 'flipkart.com')).toBe(false);
+
+    // FLAGGED:
+    expect(isLookalikeDomain('g00gle-hr.com', 'google.com')).toBe(true);
+    expect(isLookalikeDomain('rnicrosoft.com', 'microsoft.com')).toBe(true);
+    expect(isLookalikeDomain('google-careers.com', 'google.com')).toBe(true);
+  });
+
   it('identifies free email domains correctly', () => {
     expect(FREE_EMAIL_DOMAINS.has('gmail.com')).toBe(true);
     expect(FREE_EMAIL_DOMAINS.has('yahoo.com')).toBe(true);

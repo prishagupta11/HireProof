@@ -35,12 +35,14 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
   // Derive aggregated salary statistics combining industry benchmarks + consent-verified offers
   const aggregatedBenchmarks = useMemo(() => {
     return BENCHMARKS.map((bench: CompensationBenchmark) => {
-      // Find matching verified offers where candidate has not withheld salary
+      // Find matching verified offers where candidate has explicitly granted benchmark consent
+      // and verdict is Likely Genuine
       const matched = offers.filter((o) => {
         const oRole = o.metadata.role?.toLowerCase() || '';
         const bRole = bench.role.toLowerCase();
         return (
           o.verificationResult.verdict === 'Likely Genuine' &&
+          o.consent?.benchmarkOnly === true &&
           (oRole.includes(bRole) || bRole.includes(oRole)) &&
           o.metadata.baseCtcLpa !== null
         );
@@ -48,16 +50,26 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
 
       const offerCtcs = matched
         .map((o) => o.metadata.baseCtcLpa!)
-        .filter((ctc) => ctc > 0);
+        .filter((ctc) => ctc > 0)
+        .sort((a, b) => a - b);
 
-      const totalSamples = bench.sampleCount + offerCtcs.length;
+      let liveMedian: number | null = null;
+      if (offerCtcs.length > 0) {
+        const mid = Math.floor(offerCtcs.length / 2);
+        liveMedian =
+          offerCtcs.length % 2 !== 0
+            ? offerCtcs[mid]
+            : Math.round(((offerCtcs[mid - 1] + offerCtcs[mid]) / 2) * 10) / 10;
+      }
+
       return {
         role: bench.role,
         minLpa: bench.minLpa,
         medianLpa: bench.medianLpa,
         maxLpa: bench.maxLpa,
-        sampleCount: totalSamples,
-        portalVerifiedOffers: offerCtcs.length,
+        sampleCount: bench.sampleCount,
+        liveCount: offerCtcs.length,
+        liveMedian,
       };
     });
   }, [offers]);
@@ -141,10 +153,8 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
               <thead>
                 <tr>
                   <th scope="col">Designation / Role</th>
-                  <th scope="col">Min (LPA)</th>
-                  <th scope="col">Median (LPA)</th>
-                  <th scope="col">Max (LPA)</th>
-                  <th scope="col">Verified Samples</th>
+                  <th scope="col">Reference dataset (illustrative)</th>
+                  <th scope="col">Live consent-verified</th>
                 </tr>
               </thead>
               <tbody>
@@ -153,16 +163,25 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
                     <td>
                       <strong>{b.role}</strong>
                     </td>
-                    <td>₹{b.minLpa} LPA</td>
-                    <td className="median-cell">
-                      <strong>₹{b.medianLpa} LPA</strong>
-                    </td>
-                    <td>₹{b.maxLpa} LPA</td>
                     <td>
-                      <span className="sample-count-pill">
-                        {b.sampleCount.toLocaleString()} datapoints{' '}
-                        {b.portalVerifiedOffers > 0 && `(${b.portalVerifiedOffers} live)`}
-                      </span>
+                      <div>
+                        <strong>Median: ₹{b.medianLpa} LPA</strong>
+                      </div>
+                      <div className="text-muted text-sm">
+                        Range: ₹{b.minLpa} – ₹{b.maxLpa} LPA &bull; {b.sampleCount.toLocaleString()} samples
+                      </div>
+                    </td>
+                    <td>
+                      {b.liveCount >= 1 && b.liveMedian !== null ? (
+                        <div>
+                          <strong className="text-success">₹{b.liveMedian} LPA</strong>
+                          <span className="sample-count-pill live-pill">
+                            {`${b.liveCount} live offer${b.liveCount > 1 ? 's' : ''}`}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-muted">—</span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -247,6 +266,7 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
                       <td>
                         <div className="risk-meter-wrapper">
                           <div
+                            role="meter"
                             className="risk-meter-bar"
                             style={{
                               width: `${entry.ecosystemRisk}%`,
@@ -257,6 +277,7 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
                                   ? '#f59e0b'
                                   : '#10b981',
                             }}
+                            aria-label={`Ecosystem risk for ${entry.target}`}
                             aria-valuenow={entry.ecosystemRisk}
                             aria-valuemin={0}
                             aria-valuemax={100}

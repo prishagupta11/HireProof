@@ -1,7 +1,7 @@
 /**
  * @file src/core/detection.ts
  * Multi-layer fraudulent offer detection engine and explainable scoring pipeline.
- * Computes deterministic trust scores and actionable findings.
+ * Computes deterministic trust scores, severity caps, and actionable findings.
  */
 
 import type { Finding, OfferMetadata, VerificationContext, VerificationResult, Verdict } from '../types';
@@ -23,6 +23,13 @@ export const MAX_CLAUSE_PENALTY = 25;
 export const PENALTY_BLACKLIST_VERIFIED_FRAUD = 60;
 export const PENALTY_BLACKLIST_UNDER_REVIEW = 25;
 export const MAX_ECOSYSTEM_RISK_PENALTY = 15;
+export const PENALTY_RECRUITER_EMAIL_MISSING = 10;
+export const PENALTY_RECRUITER_EMAIL_INVALID = 30;
+
+// Severity Caps & Thresholds
+export const SCORE_CAP_CRITICAL = 39;
+export const SCORE_CAP_WARN_HEAVY = 74;
+export const HEAVY_DEDUCTION_THRESHOLD = 20;
 
 // Verdict Bands
 export const GENUINE_THRESHOLD = 75;
@@ -37,6 +44,7 @@ export interface VerificationInput {
 
 /**
  * Checks whether an identical offer hash exists in previously recorded offers.
+ * Skips comparison against the draft itself when offerId matches.
  *
  * @param hash - SHA-256 hash of normalized offer text or bytes.
  * @param existingOffers - Array of existing offers.
@@ -56,7 +64,7 @@ export function checkExactDuplicate(
  * Runs the comprehensive OfferTrust verification pipeline against an offer.
  * Explains every point deduction with clear findings and outputs a 0-100 score.
  *
- * @param input - Offer input details including hash and metadata.
+ * @param input - Offer input details including hash, metadata, and optional offerId.
  * @param context - Global context containing existing offers, domain whitelist, and blacklist.
  * @returns Fully explainable VerificationResult.
  */
@@ -169,11 +177,42 @@ export function runVerification(
     }
   }
 
-  // Calculate Final Score
-  const totalDeductions = findings.reduce((sum, f) => sum + f.pointsDeducted, 0);
-  const trustScore = Math.max(0, Math.min(100, INITIAL_SCORE - totalDeductions));
+  // 7. Calculate Raw Deductions & Pre-Cap Score
+  const rawDeductions = findings.reduce((sum, f) => sum + f.pointsDeducted, 0);
+  let currentScore = Math.max(0, Math.min(100, INITIAL_SCORE - rawDeductions));
 
-  // Determine Verdict Band
+  // 8. Severity Caps & Floors
+  const hasCritical = findings.some((f) => f.severity === 'critical');
+  const hasHeavyDeduction = findings.some((f) => f.pointsDeducted >= HEAVY_DEDUCTION_THRESHOLD);
+
+  if (hasCritical) {
+    if (currentScore > SCORE_CAP_CRITICAL) {
+      const capDeduction = currentScore - SCORE_CAP_CRITICAL;
+      findings.push({
+        ruleId: 'SEVERITY_CAP',
+        severity: 'critical',
+        pointsDeducted: capDeduction,
+        message: `Trust score capped at ${SCORE_CAP_CRITICAL} due to critical severity security findings.`,
+      });
+      currentScore = SCORE_CAP_CRITICAL;
+    }
+  } else if (hasHeavyDeduction) {
+    if (currentScore > SCORE_CAP_WARN_HEAVY) {
+      const capDeduction = currentScore - SCORE_CAP_WARN_HEAVY;
+      findings.push({
+        ruleId: 'SEVERITY_CAP',
+        severity: 'warn',
+        pointsDeducted: capDeduction,
+        message: `Trust score capped at ${SCORE_CAP_WARN_HEAVY} due to significant risk deductions (>= ${HEAVY_DEDUCTION_THRESHOLD} pts).`,
+      });
+      currentScore = SCORE_CAP_WARN_HEAVY;
+    }
+  }
+
+  const finalDeductions = findings.reduce((sum, f) => sum + f.pointsDeducted, 0);
+  const trustScore = Math.max(0, Math.min(100, INITIAL_SCORE - finalDeductions));
+
+  // 9. Determine Verdict Band
   let verdict: Verdict = 'Likely Genuine';
   if (trustScore < CAUTION_THRESHOLD) {
     verdict = 'High Risk';

@@ -24,7 +24,7 @@ export const HrVerifier: React.FC<HrVerifierProps> = ({
   onFlagDiscrepancy,
   onConfirmFraud,
 }) => {
-  const [searchTerm, setSearchTerm] = useState<string>('offer-google-01');
+  const [searchTerm, setSearchTerm] = useState<string>('offer-google-seed-01');
   const [selectedOffer, setSelectedOffer] = useState<OfferItem | null>(null);
   const [hrName, setHrName] = useState<string>('Sarah Jenkins (Lead HR Business Partner)');
   const [discrepancyReason, setDiscrepancyReason] = useState<string>('');
@@ -66,12 +66,12 @@ export const HrVerifier: React.FC<HrVerifierProps> = ({
     setActionNotice('');
     const term = searchTerm.trim().toLowerCase();
     const found = offers.find(
-      (o) => o.id.toLowerCase() === term || o.offerHash.toLowerCase().includes(term)
+      (o) => o.id.toLowerCase() === term || o.offerHash.toLowerCase() === term || o.offerHash.toLowerCase().includes(term)
     );
     if (found) {
       setSelectedOffer(found);
     } else {
-      setActionNotice(`No offer matched "${searchTerm}". Try offer-google-01 or offer-infosys-02.`);
+      setActionNotice(`No offer matched "${searchTerm}". Both Offer IDs (e.g. offer-google-seed-01) and SHA-256 hashes are accepted.`);
     }
   };
 
@@ -148,7 +148,7 @@ export const HrVerifier: React.FC<HrVerifierProps> = ({
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search by Offer ID (e.g. offer-google-01) or SHA-256 Hash..."
+            placeholder="Search by Offer ID (e.g. offer-google-seed-01) or SHA-256 Hash (both accepted)..."
             className="search-input"
             aria-label="Search by Offer ID or Hash"
           />
@@ -189,7 +189,14 @@ export const HrVerifier: React.FC<HrVerifierProps> = ({
               <div className="spec-row">
                 <span className="spec-label">Candidate Name:</span>
                 <span className="spec-val">
-                  <strong>{selectedOffer.candidateName}</strong>
+                  {selectedOffer.consent?.maskName ? (
+                    <span>
+                      <strong>Candidate (hidden)</strong>{' '}
+                      <span className="consent-masked-badge">Masked per candidate consent</span>
+                    </span>
+                  ) : (
+                    <strong>{selectedOffer.candidateName}</strong>
+                  )}
                 </span>
               </div>
               <div className="spec-row">

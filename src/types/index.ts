@@ -40,6 +40,7 @@ export interface OfferMetadata {
   bonusLpa: number | null;
   recruiterEmail: string | null;
   issueDate: string | null;
+  joiningDate: string | null;
   confidence: Record<string, number>;
 }
 
@@ -63,6 +64,7 @@ export interface SharedOfferView {
   compensationDisplay: string;
   candidateName: string | null;
   joiningDate: string | null;
+  issueDate?: string | null;
   verificationStatus: Verdict;
   trustScore: number;
   isBenchmarkOnly: boolean;

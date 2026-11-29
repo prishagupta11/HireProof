@@ -25,6 +25,7 @@ export function extractMetadata(text: string): OfferMetadata {
     bonusLpa: null,
     recruiterEmail: null,
     issueDate: null,
+    joiningDate: null,
     confidence: {},
   };
 
@@ -142,6 +143,22 @@ export function extractMetadata(text: string): OfferMetadata {
     if (match && match[1]) {
       result.issueDate = match[1].trim();
       result.confidence.issueDate = CONFIDENCE_HIGH;
+      break;
+    }
+  }
+
+  // 7. Joining Date Extraction
+  const joiningPatterns = [
+    /(?:Joining Date|Date of Joining|Reporting Date|Commencement Date|Start Date)\s*[:\-]\s*([0-9]{1,2}[-/.][0-9]{1,2}[-/.][0-9]{2,4})/i,
+    /(?:Joining Date|Date of Joining|Reporting Date|Commencement Date|Start Date)\s*[:\-]\s*([0-9]{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+[0-9]{4})/i,
+    /(?:report\s+for\s+duty\s+on|commence\s+employment\s+on)\s*([0-9]{1,2}[-/.][0-9]{1,2}[-/.][0-9]{2,4})/i,
+  ];
+
+  for (const pattern of joiningPatterns) {
+    const match = text.match(pattern);
+    if (match && match[1]) {
+      result.joiningDate = match[1].trim();
+      result.confidence.joiningDate = CONFIDENCE_HIGH;
       break;
     }
   }

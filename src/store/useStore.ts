@@ -187,6 +187,21 @@ export function useStore() {
     notifyListeners();
   }, []);
 
+  const upsertOffer = useCallback((offer: OfferItem) => {
+    if (!can(currentState.currentRole, 'upload_offer')) {
+      throw new Error(`Unauthorized: Role "${currentState.currentRole}" cannot upload offers.`);
+    }
+
+    const exists = currentState.offers.some((o) => o.id === offer.id);
+    const updated = exists
+      ? currentState.offers.map((o) => (o.id === offer.id ? offer : o))
+      : [offer, ...currentState.offers];
+
+    currentState = { ...currentState, offers: updated };
+    safeStorageSet(STORAGE_KEYS.OFFERS, JSON.stringify(updated));
+    notifyListeners();
+  }, []);
+
   const updateConsent = useCallback((offerId: string, consent: ConsentSettings) => {
     if (!can(currentState.currentRole, 'configure_consent')) {
       throw new Error(`Unauthorized: Role "${currentState.currentRole}" cannot configure consent.`);
@@ -358,6 +373,7 @@ export function useStore() {
     state,
     setRole,
     addOffer,
+    upsertOffer,
     updateConsent,
     createLink,
     approveAndSignOffer,

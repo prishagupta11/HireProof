@@ -1,7 +1,7 @@
 /**
  * @file src/core/blacklist.ts
  * Community fraud reporting, blacklist state management, and trust escalation logic.
- * Enforces cryptographic evidence hash validation and role-based confirmation.
+ * Enforces cryptographic evidence hash validation and strict exact-match verification.
  */
 
 import type { BlacklistEntry, FraudReport, Role } from '../types';
@@ -28,7 +28,8 @@ export function isValidEvidenceHash(hash: string): boolean {
 }
 
 /**
- * Checks if a target (email or company) is listed in the blacklist (case-insensitive).
+ * Checks if a target (email or company) is listed in the blacklist (exact, case-insensitive, trimmed matching).
+ * Zero substring matching in either direction.
  *
  * @param target - Email or company name.
  * @param entries - List of blacklist entries.
@@ -43,10 +44,7 @@ export function isBlacklisted(
   }
 
   const cleanTarget = target.trim().toLowerCase();
-  const entry = entries.find((e) => {
-    const eTarget = e.target.trim().toLowerCase();
-    return eTarget === cleanTarget || cleanTarget.includes(eTarget) || eTarget.includes(cleanTarget);
-  });
+  const entry = entries.find((e) => e.target.trim().toLowerCase() === cleanTarget);
 
   return {
     isListed: !!entry,
@@ -84,6 +82,8 @@ export function computeEcosystemRisk(target: string, reports: FraudReport[]): nu
 /**
  * Submits a new community fraud report, validates cryptographic evidence,
  * rejects duplicates, and escalates entry status.
+ * All submissions (including HR reporter) enter 'Under Review'.
+ * Escalation to 'Verified Fraud' requires >= 3 distinct evidenced reports or explicit confirmFraudByHr.
  *
  * @param reportData - Incoming report payload.
  * @param state - Current blacklist state.
@@ -120,7 +120,7 @@ export function submitFraudReport(
   const cleanTarget = target.trim();
   const cleanHash = evidenceHash.trim().toLowerCase();
 
-  // Check for duplicate (target, evidenceHash) pair
+  // Check for duplicate (target, evidenceHash) pair (case-insensitive)
   const isDuplicate = state.reports.some(
     (r) => r.target.trim().toLowerCase() === cleanTarget.toLowerCase() && r.evidenceHash.toLowerCase() === cleanHash
   );
@@ -141,7 +141,7 @@ export function submitFraudReport(
     evidenceHash: cleanHash,
     reporterRole,
     timestamp: new Date().toISOString(),
-    status: reporterRole === 'hr' ? 'Verified Fraud' : 'Under Review',
+    status: 'Under Review',
   };
 
   const updatedReports = [newReport, ...state.reports];
@@ -156,8 +156,7 @@ export function submitFraudReport(
   );
 
   const distinctHashes = Array.from(new Set(relatedReports.map((r) => r.evidenceHash.toLowerCase())));
-  const shouldEscalateToVerified =
-    reporterRole === 'hr' || distinctHashes.length >= ESCALATION_REPORT_THRESHOLD;
+  const shouldEscalateToVerified = distinctHashes.length >= ESCALATION_REPORT_THRESHOLD;
 
   const currentStatus = shouldEscalateToVerified ? 'Verified Fraud' : 'Under Review';
   const updatedEcosystemRisk = computeEcosystemRisk(cleanTarget, updatedReports);

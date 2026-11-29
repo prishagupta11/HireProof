@@ -1,44 +1,56 @@
 /**
  * @file src/core/sanitize.ts
  * Input sanitization, email verification, and currency parsing utilities.
- * Ensures zero XSS vulnerabilities and strict data integrity.
+ * Enforces clean input without corrupting user text or HTML entity encoding.
  */
 
-const MAX_DEFAULT_TEXT_LENGTH = 5000;
-const MAX_OFFER_TEXT_LENGTH = 50000;
+export const MAX_DEFAULT_TEXT_LENGTH = 5000;
+export const MAX_OFFER_TEXT_LENGTH = 50000;
+
 const CONTROL_CHARS_REGEX = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
 const HTML_TAG_REGEX = /<[^>]*>/g;
 const EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
 
-const HTML_REPLACEMENTS: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-};
-
 /**
- * Strips dangerous HTML tags and control characters, escapes special characters,
- * and enforces a maximum length limit.
+ * Strips HTML tags and control characters, trims whitespace, and caps length.
+ * Does NOT perform HTML entity encoding since React safely escapes output on render.
  *
- * @param input - The untrusted text input.
+ * @param input - The untrusted text input (names, company, role, email, reason).
  * @param maxLength - Maximum permitted character length.
- * @returns Sanitized and escaped string safe for rendering.
+ * @returns Cleaned string without HTML tags or control characters.
  */
 export function sanitizeText(input: string, maxLength = MAX_DEFAULT_TEXT_LENGTH): string {
   if (!input || typeof input !== 'string') {
     return '';
   }
 
-  const stripped = input
+  return input
     .replace(CONTROL_CHARS_REGEX, '')
     .replace(HTML_TAG_REGEX, '')
-    .trim();
+    .trim()
+    .slice(0, maxLength);
+}
 
-  const escaped = stripped.replace(/[&<>"']/g, (char) => HTML_REPLACEMENTS[char] || char);
+/**
+ * Strips control characters (preserving \n and \t) and caps length at 50,000 characters.
+ * Does NOT strip HTML tags or entity encode, preserving user-typed offer text and <email> notations.
+ *
+ * @param raw - The raw text of the offer letter.
+ * @returns Safe offer letter text capped at 50,000 characters.
+ */
+export function cleanOfferText(raw: string): string {
+  if (!raw || typeof raw !== 'string') {
+    return '';
+  }
 
-  return escaped.slice(0, maxLength);
+  return raw.replace(CONTROL_CHARS_REGEX, '').slice(0, MAX_OFFER_TEXT_LENGTH);
+}
+
+/**
+ * Backward compatibility alias for cleanOfferText.
+ */
+export function sanitizeOfferInput(raw: string): string {
+  return cleanOfferText(raw);
 }
 
 /**
@@ -81,7 +93,6 @@ export function parseMoney(raw: string): number | null {
   }
 
   // Pattern: currency symbols or full numbers like "₹ 1,800,000" or "25,00,000" or "1800000"
-  // Remove currency markers and spaces
   const numericOnly = clean
     .replace(/[₹$€£,]|inr|rs\.?|per annum|\/year|\/annum/gi, '')
     .trim();
@@ -103,14 +114,4 @@ export function parseMoney(raw: string): number | null {
   }
 
   return null;
-}
-
-/**
- * Sanitizes large text blocks such as offer letter contents with higher length thresholds.
- *
- * @param raw - The raw text of the offer letter.
- * @returns Sanitized offer letter text.
- */
-export function sanitizeOfferInput(raw: string): string {
-  return sanitizeText(raw, MAX_OFFER_TEXT_LENGTH);
 }

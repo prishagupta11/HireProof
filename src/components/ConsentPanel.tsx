@@ -6,7 +6,7 @@
 
 import React, { useState, useMemo, useCallback } from 'react';
 import type { ConsentSettings, ExpiringLink, OfferItem } from '../types';
-import { buildSharedView } from '../core/consent';
+import { buildSharedView, encodeCrossBrowserPayload } from '../core/consent';
 import { TrustBadge } from './TrustBadge';
 
 interface ConsentPanelProps {
@@ -24,6 +24,7 @@ export const ConsentPanel: React.FC<ConsentPanelProps> = ({
   const [createdLink, setCreatedLink] = useState<ExpiringLink | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [consentSavedNotice, setConsentSavedNotice] = useState<boolean>(false);
 
   const sharedView = useMemo(() => {
     return buildSharedView(offer, offer.consent);
@@ -36,6 +37,8 @@ export const ConsentPanel: React.FC<ConsentPanelProps> = ({
         [key]: !offer.consent[key],
       };
       onUpdateConsent(offer.id, updated);
+      setConsentSavedNotice(true);
+      setTimeout(() => setConsentSavedNotice(false), 2000);
     },
     [offer, onUpdateConsent]
   );
@@ -53,7 +56,8 @@ export const ConsentPanel: React.FC<ConsentPanelProps> = ({
 
   const copyLinkUrl = () => {
     if (!createdLink) return;
-    const url = `${window.location.origin}/?verify_token=${createdLink.token}`;
+    const hashPayload = encodeCrossBrowserPayload(offer.id, sharedView, createdLink.expiresAt);
+    const url = `${window.location.origin}${window.location.pathname}?verify_token=${createdLink.token}#verify=${hashPayload}`;
     if (navigator.clipboard) {
       navigator.clipboard.writeText(url).then(() => {
         setCopied(true);
@@ -70,6 +74,11 @@ export const ConsentPanel: React.FC<ConsentPanelProps> = ({
           Control exactly what third-party employers, verifiers, and peers can see. All external views
           enforce zero-leak whitelist data projections.
         </p>
+        {consentSavedNotice && (
+          <div className="alert alert-success" role="status" aria-live="polite">
+            Consent saved
+          </div>
+        )}
       </div>
 
       <div className="consent-grid">

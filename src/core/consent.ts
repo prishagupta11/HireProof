@@ -2,6 +2,7 @@
  * @file src/core/consent.ts
  * Granular candidate consent enforcement and expiring verification link management.
  * Implements strict whitelist data projections so PII and raw texts never leak.
+ * Supports cross-browser base64url hash-based shareable demo links.
  */
 
 import type { ConsentSettings, ExpiringLink, OfferItem, SharedOfferView } from '../types';
@@ -27,7 +28,8 @@ const MS_PER_HOUR = 3600 * 1000;
  */
 export function buildSharedView(offer: OfferItem, consent: ConsentSettings): SharedOfferView {
   const candidateName = consent.maskName ? 'Candidate (hidden)' : offer.candidateName;
-  const joiningDate = consent.maskJoiningDate ? null : offer.metadata.issueDate;
+  const joiningDate = consent.maskJoiningDate ? null : (offer.metadata.joiningDate ?? null);
+  const issueDate = offer.metadata.issueDate ?? null;
 
   if (consent.benchmarkOnly) {
     // Benchmark-only mode: Strip all company-identifying details
@@ -43,6 +45,7 @@ export function buildSharedView(offer: OfferItem, consent: ConsentSettings): Sha
       compensationDisplay: `₹${bandLow} - ₹${bandHigh} LPA (Anonymized Band)`,
       candidateName: null,
       joiningDate: null,
+      issueDate: null,
       verificationStatus: offer.verificationResult.verdict,
       trustScore: offer.verificationResult.trustScore,
       isBenchmarkOnly: true,
@@ -59,9 +62,118 @@ export function buildSharedView(offer: OfferItem, consent: ConsentSettings): Sha
     compensationDisplay,
     candidateName,
     joiningDate,
+    issueDate,
     verificationStatus: offer.verificationResult.verdict,
     trustScore: offer.verificationResult.trustScore,
     isBenchmarkOnly: false,
+  };
+}
+
+/**
+ * Encodes an object into a URL-safe base64 string.
+ */
+export function toBase64Url(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
+/**
+ * Decodes a URL-safe base64 string back into text.
+ */
+export function fromBase64Url(base64url: string): string {
+  let base64 = base64url.replace(/-/g, '+').replace(/_/g, '/');
+  while (base64.length % 4) {
+    base64 += '=';
+  }
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+export interface CrossBrowserPayload {
+  offerId: string;
+  sharedView: SharedOfferView;
+  expiresAt: string;
+}
+
+/**
+ * Encodes offer shared view and expiration into a cross-browser shareable payload.
+ * Supports passing either an object or individual arguments.
+ */
+export function encodeCrossBrowserPayload(
+  payloadOrOfferId: CrossBrowserPayload | string,
+  sharedView?: SharedOfferView,
+  expiresAt?: string
+): string {
+  if (typeof payloadOrOfferId === 'string') {
+    return toBase64Url(
+      JSON.stringify({
+        offerId: payloadOrOfferId,
+        sharedView: sharedView!,
+        expiresAt: expiresAt!,
+      })
+    );
+  }
+  return toBase64Url(JSON.stringify(payloadOrOfferId));
+}
+
+/**
+ * Decodes a cross-browser shareable payload.
+ */
+export function decodeCrossBrowserPayload(base64url: string): CrossBrowserPayload | null {
+  try {
+    const jsonStr = fromBase64Url(base64url);
+    const parsed = JSON.parse(jsonStr) as CrossBrowserPayload;
+    if (parsed && parsed.offerId && parsed.sharedView && parsed.expiresAt) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves a verification payload from URL hash (#verify=<base64url>).
+ * Works across browsers without requiring local store synchronization.
+ */
+export function resolveHashPayload(
+  hashString: string,
+  now = Date.now()
+): { valid: boolean; reason?: string; view?: SharedOfferView; isDemoLink?: boolean } {
+  if (!hashString) {
+    return { valid: false, reason: 'No verification hash provided.' };
+  }
+
+  const cleanHash = hashString.startsWith('#') ? hashString.slice(1) : hashString;
+  const params = new URLSearchParams(cleanHash);
+  const encoded = params.get('verify') || cleanHash;
+
+  const payload = decodeCrossBrowserPayload(encoded);
+  if (!payload) {
+    return { valid: false, reason: 'Invalid verification link format.' };
+  }
+
+  const expiryTime = new Date(payload.expiresAt).getTime();
+  if (expiryTime <= now) {
+    return { valid: false, reason: 'Verification link has expired.' };
+  }
+
+  const view = { ...payload.sharedView, expiresAt: payload.expiresAt };
+  return {
+    valid: true,
+    view,
+    isDemoLink: true,
   };
 }
 

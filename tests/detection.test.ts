@@ -11,8 +11,16 @@ import {
   PENALTY_BLACKLIST_UNDER_REVIEW,
 } from '../src/core/detection';
 import { sha256Hex, normalizeOfferText } from '../src/core/hash';
-import type { VerificationContext } from '../src/types';
-import { OFFICIAL_DOMAINS, DEMO_RAW_TEXTS } from '../src/data/seed';
+import { extractMetadata } from '../src/core/extractMetadata';
+import type { VerificationContext, OfferItem } from '../src/types';
+import {
+  OFFICIAL_DOMAINS,
+  DEMO_RAW_TEXTS,
+  INITIAL_OFFERS,
+  SEED_BLACKLIST_ENTRIES,
+  SEED_FRAUD_REPORTS,
+  DEMO_SCENARIOS,
+} from '../src/data/seed';
 
 const emptyContext: VerificationContext = {
   existingOffers: [],
@@ -43,6 +51,7 @@ describe('Verification & Fraud Detection Engine', () => {
             bonusLpa: 4,
             recruiterEmail: 'recruitment@google.com',
             issueDate: '15/03/2026',
+            joiningDate: '01/05/2026',
             confidence: {},
           },
           consent: {
@@ -69,6 +78,7 @@ describe('Verification & Fraud Detection Engine', () => {
           bonusLpa: 4,
           recruiterEmail: 'recruitment@google.com',
           issueDate: '15/03/2026',
+          joiningDate: '01/05/2026',
           confidence: {},
         },
       },
@@ -105,6 +115,7 @@ describe('Verification & Fraud Detection Engine', () => {
           bonusLpa: 4,
           recruiterEmail: 'recruitment@google.com',
           issueDate: '15/03/2026',
+          joiningDate: '01/05/2026',
           confidence: {},
         },
       },
@@ -127,6 +138,7 @@ describe('Verification & Fraud Detection Engine', () => {
           bonusLpa: null,
           recruiterEmail: 'amazon.hiring.team@gmail.com',
           issueDate: '20/03/2026',
+          joiningDate: null,
           confidence: {},
         },
       },
@@ -152,6 +164,7 @@ describe('Verification & Fraud Detection Engine', () => {
           bonusLpa: null,
           recruiterEmail: 'hr@g00gle-hr.com',
           issueDate: '18/03/2026',
+          joiningDate: null,
           confidence: {},
         },
       },
@@ -175,6 +188,7 @@ describe('Verification & Fraud Detection Engine', () => {
           bonusLpa: 20,
           recruiterEmail: 'hr@microsoft.com',
           issueDate: '12/03/2026',
+          joiningDate: null,
           confidence: {},
         },
       },
@@ -199,6 +213,7 @@ describe('Verification & Fraud Detection Engine', () => {
           bonusLpa: null,
           recruiterEmail: 'recruitment@google.com',
           issueDate: '15/03/2026',
+          joiningDate: null,
           confidence: {},
         },
       },
@@ -248,6 +263,7 @@ describe('Verification & Fraud Detection Engine', () => {
           bonusLpa: 4,
           recruiterEmail: 'scam@phishing-recruiters.com',
           issueDate: '15/03/2026',
+          joiningDate: null,
           confidence: {},
         },
       },
@@ -267,6 +283,7 @@ describe('Verification & Fraud Detection Engine', () => {
           bonusLpa: 4,
           recruiterEmail: 'suspicious@startup-hr.com',
           issueDate: '15/03/2026',
+          joiningDate: null,
           confidence: {},
         },
       },
@@ -288,6 +305,7 @@ describe('Verification & Fraud Detection Engine', () => {
           bonusLpa: null,
           recruiterEmail: 'scam@phishing-recruiters.com',
           issueDate: null,
+          joiningDate: null,
           confidence: {},
         },
       },
@@ -324,6 +342,7 @@ describe('Verification & Fraud Detection Engine', () => {
           bonusLpa: null,
           recruiterEmail: 'amazon.hiring.team@gmail.com',
           issueDate: '20/03/2026',
+          joiningDate: null,
           confidence: {},
         },
       },
@@ -332,5 +351,97 @@ describe('Verification & Fraud Detection Engine', () => {
 
     const totalDeducted = res.findings.reduce((sum, f) => sum + f.pointsDeducted, 0);
     expect(res.trustScore).toBe(INITIAL_SCORE - totalDeducted);
+  });
+
+  it('regression: verifying the same draftId twice does not match itself as a duplicate', async () => {
+    const rawText = DEMO_RAW_TEXTS.genuineGoogle;
+    const hash = await sha256Hex(normalizeOfferText(rawText));
+    const draftId = 'draft-candidate-session-123';
+
+    // Simulated existing offer with this draftId already in the store
+    const existingDraft: OfferItem = {
+      id: draftId,
+      candidateName: 'Test Candidate',
+      rawText,
+      offerHash: hash,
+      fileType: 'text',
+      metadata: extractMetadata(rawText),
+      consent: {
+        maskName: false,
+        maskJoiningDate: false,
+        benchmarkOnly: false,
+        expiringLink: false,
+        linkTtlHours: 48,
+      },
+      verificationResult: { trustScore: 100, verdict: 'Likely Genuine', findings: [] },
+      createdAt: new Date().toISOString(),
+    };
+
+    const contextWithSameDraft: VerificationContext = {
+      ...emptyContext,
+      existingOffers: [existingDraft],
+    };
+
+    // When re-verifying passing the same draftId as offerId:
+    const res = runVerification(
+      {
+        rawText,
+        offerHash: hash,
+        metadata: extractMetadata(rawText),
+        offerId: draftId,
+      },
+      contextWithSameDraft
+    );
+
+    // Should NOT be marked as duplicate
+    expect(res.verdict).toBe('Likely Genuine');
+    expect(res.trustScore).toBe(100);
+    expect(res.findings.some((f) => f.ruleId === 'EXACT_DUPLICATE_HASH')).toBe(false);
+  });
+
+  it('regression: scenarios 1-6 produce exact expected verdicts and deductions sum to 100 - score', async () => {
+    const seedContext: VerificationContext = {
+      existingOffers: INITIAL_OFFERS,
+      officialDomains: OFFICIAL_DOMAINS,
+      blacklistEntries: SEED_BLACKLIST_ENTRIES,
+      fraudReports: SEED_FRAUD_REPORTS,
+    };
+
+    const expectedVerdicts: Record<string, string> = {
+      'demo-genuine-google': 'Likely Genuine',
+      'demo-genuine-infosys': 'Likely Genuine',
+      'demo-freemail-amazon': 'Caution',
+      'demo-lookalike-google': 'High Risk',
+      'demo-outlier-microsoft': 'Caution',
+      'demo-duplicate-google': 'Duplicate',
+    };
+
+    for (const scenario of DEMO_SCENARIOS) {
+      const hash = await sha256Hex(normalizeOfferText(scenario.rawText));
+      const meta = extractMetadata(scenario.rawText);
+
+      const res = runVerification(
+        {
+          rawText: scenario.rawText,
+          offerHash: hash,
+          metadata: meta,
+        },
+        seedContext
+      );
+
+      // Verify verdict
+      const expected = expectedVerdicts[scenario.id];
+      expect(
+        res.verdict,
+        `Scenario ${scenario.label} expected verdict ${expected} but got ${res.verdict}`
+      ).toBe(expected);
+
+      // Verify deduction sum invariant
+      const sumDeductions = res.findings.reduce((acc, f) => acc + f.pointsDeducted, 0);
+      expect(
+        100 - sumDeductions,
+        `Scenario ${scenario.label}: 100 - deductions (${sumDeductions}) must equal trustScore (${res.trustScore})`
+      ).toBe(res.trustScore);
+    }
   });
 });
