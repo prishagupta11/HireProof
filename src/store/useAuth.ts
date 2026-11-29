@@ -2,7 +2,8 @@
  * @file src/store/useAuth.ts
  * React hook and state container for HireProof authentication.
  * Coordinates users in localStorage, active session in sessionStorage,
- * rate-limit lockouts, and idle expiration warnings.
+ * Firebase Google Auth with popup/redirect fallback, 1-Click Judge Guest Mode,
+ * dynamic role switching, rate-limit lockouts, and idle expiration warnings.
  */
 
 import { useState, useEffect, useCallback } from 'react';
@@ -19,6 +20,13 @@ import {
   type LoginAttemptRecord,
   type SignUpInput,
 } from '../core/auth';
+import {
+  signInWithGoogle as firebaseGoogleSignIn,
+  signOutFromFirebase,
+  onFirebaseAuthStateChange,
+  handleGoogleRedirectResult,
+} from '../core/firebaseAuth';
+import { FREE_EMAIL_DOMAINS, getEmailDomain } from '../core/domainRules';
 import { OFFICIAL_DOMAINS } from '../data/seed';
 
 const STORAGE_USERS = 'hireproof_users';
@@ -134,6 +142,64 @@ export function useAuth() {
     }
   }, []);
 
+  // Firebase auth listener & redirect handler
+  useEffect(() => {
+    // Handle redirect result if user returned from Google redirect flow
+    handleGoogleRedirectResult()
+      .then((res) => {
+        if (res && res.success && res.user) {
+          const fbUser = res.user;
+          const email = fbUser.email || '';
+          const domain = getEmailDomain(email);
+          let company: string | undefined = undefined;
+          let accountType: AccountType = 'candidate';
+
+          if (domain && !FREE_EMAIL_DOMAINS.has(domain)) {
+            for (const [comp, domains] of Object.entries(OFFICIAL_DOMAINS)) {
+              if (domains.includes(domain)) {
+                company = comp;
+                accountType = 'hr';
+                break;
+              }
+            }
+          }
+
+          const newSession: AuthSession = {
+            user: {
+              id: fbUser.uid,
+              fullName: fbUser.displayName || email.split('@')[0] || 'Google User',
+              email: email,
+              accountType: accountType,
+              company: company,
+              photoURL: fbUser.photoURL || undefined,
+              isGoogle: true,
+              isGuest: false,
+            },
+            isGoogle: true,
+            isSample: false,
+            isGuest: false,
+            expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+            lastActivityAt: Date.now(),
+          };
+          saveSession(newSession);
+        }
+      })
+      .catch(() => {
+        // Safe to ignore redirect checks when not in active redirect
+      });
+
+    // Subscribe to Firebase Auth state
+    const unsubscribe = onFirebaseAuthStateChange((fbUser) => {
+      if (!fbUser && session?.isGoogle) {
+        saveSession(null);
+      }
+    });
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, [session?.isGoogle, saveSession]);
+
   // Periodic heartbeat checking session expiry and lockout countdown
   useEffect(() => {
     const interval = setInterval(() => {
@@ -159,7 +225,7 @@ export function useAuth() {
     return () => clearInterval(interval);
   }, [session, lockout, saveSession]);
 
-  // Sign in handler
+  // Sign in handler (password-based)
   const signIn = async (
     email: string,
     password: string
@@ -180,7 +246,7 @@ export function useAuth() {
     return { success: true };
   };
 
-  // Sign up handler
+  // Sign up handler (password-based)
   const signUp = async (input: SignUpInput): Promise<{ success: boolean; error?: string }> => {
     const res = await registerUser(users, input, OFFICIAL_DOMAINS);
     if (!res.success || !res.user) {
@@ -196,7 +262,101 @@ export function useAuth() {
     return { success: true };
   };
 
-  // Sample session login for reviewers/judges
+  // Google Sign-In with Firebase Auth
+  const signInWithGoogle = async (): Promise<{
+    success: boolean;
+    cancelled?: boolean;
+    error?: string;
+  }> => {
+    const res = await firebaseGoogleSignIn();
+    if (!res.success || !res.user) {
+      return {
+        success: false,
+        cancelled: res.cancelled,
+        error: res.error || 'Failed to authenticate with Google.',
+      };
+    }
+
+    const fbUser = res.user;
+    const email = fbUser.email || '';
+    const domain = getEmailDomain(email);
+    let company: string | undefined = undefined;
+    let accountType: AccountType = 'candidate';
+
+    // Corporate domain detection
+    if (domain && !FREE_EMAIL_DOMAINS.has(domain)) {
+      for (const [comp, domains] of Object.entries(OFFICIAL_DOMAINS)) {
+        if (domains.includes(domain)) {
+          company = comp;
+          accountType = 'hr';
+          break;
+        }
+      }
+    }
+
+    const googleSession: AuthSession = {
+      user: {
+        id: fbUser.uid,
+        fullName: fbUser.displayName || email.split('@')[0] || 'Google User',
+        email: email,
+        accountType: accountType,
+        company: company,
+        photoURL: fbUser.photoURL || undefined,
+        isGoogle: true,
+        isGuest: false,
+      },
+      isGoogle: true,
+      isSample: false,
+      isGuest: false,
+      expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+      lastActivityAt: Date.now(),
+    };
+
+    saveSession(googleSession);
+    return { success: true };
+  };
+
+  // 1-Click Demo Guest Mode for Hackathon Judges & Evaluators
+  const signInAsGuest = (role: AccountType = 'candidate', companyName = 'Google'): AuthSession => {
+    const guestSession: AuthSession = {
+      user: {
+        id: 'judge-' + Math.random().toString(36).substring(2, 8),
+        fullName: 'Hackathon Judge (Guest)',
+        email: 'judge.evaluator@hireproof-demo.internal',
+        accountType: role,
+        company: role === 'hr' ? companyName : undefined,
+        photoURL: undefined,
+        isGoogle: false,
+        isGuest: true,
+      },
+      isSample: true,
+      isGuest: true,
+      isGoogle: false,
+      expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+      lastActivityAt: Date.now(),
+    };
+
+    saveSession(guestSession);
+    return guestSession;
+  };
+
+  // Smooth Role Switcher (Candidate <-> HR Verifier)
+  const switchUserRole = (newRole: AccountType, targetCompany?: string) => {
+    if (!session) return;
+    const updatedUser = {
+      ...session.user,
+      accountType: newRole,
+      company: newRole === 'hr' ? (targetCompany || session.user.company || 'Google') : undefined,
+    };
+    const updatedSession: AuthSession = {
+      ...session,
+      user: updatedUser,
+      lastActivityAt: Date.now(),
+    };
+    saveSession(updatedSession);
+  };
+
+  // Sample session login for reviewers/judges (legacy compatibility)
   const signInAsSample = (accountType: AccountType) => {
     const sample = createSampleSession(accountType);
     saveSession(sample);
@@ -206,6 +366,7 @@ export function useAuth() {
   const signOut = () => {
     saveSession(null);
     setIsSessionExpiringSoon(false);
+    signOutFromFirebase().catch(() => {});
   };
 
   // Extend active session
@@ -221,10 +382,15 @@ export function useAuth() {
     isAuthenticated: !!session && !isSessionExpired(session),
     user: session?.user || null,
     isSample: !!session?.isSample,
+    isGuest: !!session?.isGuest || !!session?.user?.isGuest,
+    isGoogle: !!session?.isGoogle || !!session?.user?.isGoogle,
     isSessionExpiringSoon,
     lockoutSeconds,
     signIn,
     signUp,
+    signInWithGoogle,
+    signInAsGuest,
+    switchUserRole,
     signInAsSample,
     signOut,
     extendSession,

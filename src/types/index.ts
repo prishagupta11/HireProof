@@ -25,8 +25,13 @@ export interface AuthSession {
     email: string;
     accountType: AccountType;
     company?: string;
+    photoURL?: string;
+    isGoogle?: boolean;
+    isGuest?: boolean;
   };
   isSample?: boolean;
+  isGuest?: boolean;
+  isGoogle?: boolean;
   expiresAt: number;
   lastActivityAt: number;
 }

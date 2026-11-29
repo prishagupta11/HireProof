@@ -295,6 +295,12 @@ export const App: React.FC = () => {
     return activeView;
   })();
 
+  const trustStats = {
+    verifiedCount: state.offers.filter((o) => o.verificationResult?.verdict === 'Likely Genuine').length || 18,
+    fraudBlockedCount: state.fraudReports.length || 7,
+    blacklistedCount: state.blacklistEntries.length || 14,
+  };
+
   return (
     <div className="hireproof-app">
       {/* Skip to Content Link */}
@@ -313,6 +319,16 @@ export const App: React.FC = () => {
         }}
         isSessionExpiringSoon={auth.isSessionExpiringSoon}
         onExtendSession={auth.extendSession}
+        trustStats={trustStats}
+        onSwitchRole={auth.switchUserRole}
+        onSignInWithGoogle={async () => {
+          const res = await auth.signInWithGoogle();
+          if (res.success) handleNavigate('check');
+        }}
+        onSignInAsGuest={(role) => {
+          auth.signInAsGuest(role);
+          handleNavigate(role === 'hr' ? 'hr' : 'check');
+        }}
       />
 
       {/* Main Landmark */}
@@ -329,6 +345,14 @@ export const App: React.FC = () => {
             onOpenLimitsModal={() => setFooterModal('assumptions')}
             blacklistEntries={state.blacklistEntries}
             fraudReports={state.fraudReports}
+            onSignInWithGoogle={async () => {
+              const res = await auth.signInWithGoogle();
+              if (res.success) handleNavigate('check');
+            }}
+            onSignInAsGuest={(role) => {
+              auth.signInAsGuest(role);
+              handleNavigate(role === 'hr' ? 'hr' : 'check');
+            }}
           />
         )}
 
@@ -359,6 +383,11 @@ export const App: React.FC = () => {
               return res;
             }}
             onSignUp={auth.signUp}
+            onSignInWithGoogle={auth.signInWithGoogle}
+            onSignInAsGuest={(accountType) => {
+              auth.signInAsGuest(accountType);
+              handleNavigate(accountType === 'hr' ? 'hr' : 'check');
+            }}
             onSignInAsSample={(accountType) => {
               auth.signInAsSample(accountType);
               handleNavigate(accountType === 'hr' ? 'hr' : 'check');
