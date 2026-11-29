@@ -11,6 +11,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { App } from '../src/App';
+import { TrustBadge } from '../src/components/TrustBadge';
 import { runVerification, getLeadingVerdictSentence } from '../src/core/detection';
 import { filterOfferForSharing } from '../src/core/consent';
 import { resolveCandidateName, extractMetadata } from '../src/core/extractMetadata';
@@ -196,5 +197,14 @@ describe('OfferTrust Core Pillars & Security Regressions', () => {
     );
     expect(validRes.success).toBe(true);
     expect(validRes.updatedState.entries.some((e) => e.target === 'scammer@fake-jobs.com')).toBe(true);
+  });
+
+  it('labels sample HR signatures as "Sample signature (not company-verified)" and excludes them from "Confirmed by the company"', () => {
+    const { rerender } = render(<TrustBadge status="Sample Signed" size="small" />);
+    expect(screen.getByText(/Sample signature \(not company-verified\)/i)).toBeDefined();
+    expect(screen.queryByText(/Confirmed by the company/i)).toBeNull();
+
+    rerender(<TrustBadge status="Signed" size="small" />);
+    expect(screen.getByText(/Confirmed by the company/i)).toBeDefined();
   });
 });
