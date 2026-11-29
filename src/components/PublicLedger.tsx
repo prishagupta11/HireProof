@@ -1,7 +1,7 @@
 /**
  * @file src/components/PublicLedger.tsx
- * Public transparency ledger displaying anonymized consent-verified compensation benchmarks
- * and community-reported recruitment fraud blacklist with cryptographic evidence hashes.
+ * Public transparency ledger displaying anonymized compensation benchmarks
+ * and a community fraud blacklist with cryptographic evidence fingerprints.
  */
 
 import React, { useState, useMemo } from 'react';
@@ -9,11 +9,12 @@ import type { BlacklistEntry, CompensationBenchmark, OfferItem, Role } from '../
 import { BENCHMARKS } from '../core/benchmarks';
 import { TrustBadge } from './TrustBadge';
 import { ReportForm } from './ReportForm';
+import { GlobeIcon, AlertCircleIcon, ShieldIcon } from './Icons';
 
-interface PublicLedgerProps {
+export interface PublicLedgerProps {
   offers: OfferItem[];
   blacklistEntries: BlacklistEntry[];
-  currentRole: Role;
+  currentRole?: Role;
   onSubmitReport: (data: {
     target: string;
     targetType: 'email' | 'company';
@@ -21,6 +22,9 @@ interface PublicLedgerProps {
     evidenceHash: string;
   }) => void;
 }
+
+type SortField = 'role' | 'refMedian' | 'liveMedian';
+type SortOrder = 'asc' | 'desc';
 
 export const PublicLedger: React.FC<PublicLedgerProps> = ({
   offers,
@@ -30,12 +34,15 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
   const [activeTab, setActiveTab] = useState<'benchmarks' | 'blacklist'>('benchmarks');
   const [blacklistFilter, setBlacklistFilter] = useState<'All' | 'Verified Fraud' | 'Under Review'>('All');
   const [searchFilter, setSearchFilter] = useState<string>('');
+  const [benchmarkSearch, setBenchmarkSearch] = useState<string>('');
+  const [sortField, setSortField] = useState<SortField>('role');
+  const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
   const [isReportModalOpen, setIsReportModalOpen] = useState<boolean>(false);
 
-  // Derive aggregated salary statistics combining industry benchmarks + consent-verified offers
+  // Derive aggregated salary statistics combining illustrative industry benchmarks + live verified offers
   const aggregatedBenchmarks = useMemo(() => {
     return BENCHMARKS.map((bench: CompensationBenchmark) => {
-      // Find matching verified offers where candidate has explicitly granted benchmark consent
+      // Find matching verified offers where candidate explicitly granted benchmark consent
       // and verdict is Likely Genuine
       const matched = offers.filter((o) => {
         const oRole = o.metadata.role?.toLowerCase() || '';
@@ -74,10 +81,45 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
     });
   }, [offers]);
 
+  // Filter and sort benchmarks
+  const processedBenchmarks = useMemo(() => {
+    const q = benchmarkSearch.trim().toLowerCase();
+    const filtered = aggregatedBenchmarks.filter(
+      (b) => !q || b.role.toLowerCase().includes(q)
+    );
+
+    return filtered.sort((a, b) => {
+      let comparison = 0;
+      if (sortField === 'role') {
+        comparison = a.role.localeCompare(b.role);
+      } else if (sortField === 'refMedian') {
+        comparison = a.medianLpa - b.medianLpa;
+      } else if (sortField === 'liveMedian') {
+        const aVal = a.liveMedian ?? -1;
+        const bVal = b.liveMedian ?? -1;
+        comparison = aVal - bVal;
+      }
+      return sortOrder === 'asc' ? comparison : -comparison;
+    });
+  }, [aggregatedBenchmarks, benchmarkSearch, sortField, sortOrder]);
+
+  const handleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortField(field);
+      setSortOrder('asc');
+    }
+  };
+
   // Filter blacklist entries by status and search keyword
   const filteredBlacklist = useMemo(() => {
     return blacklistEntries.filter((entry) => {
-      const matchesStatus = blacklistFilter === 'All' || entry.status === blacklistFilter;
+      const matchesStatus =
+        blacklistFilter === 'All' ||
+        (blacklistFilter === 'Verified Fraud' && entry.status === 'Verified Fraud') ||
+        (blacklistFilter === 'Under Review' && entry.status === 'Under Review');
+
       const cleanSearch = searchFilter.trim().toLowerCase();
       const matchesSearch =
         !cleanSearch ||
@@ -91,10 +133,13 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
     <div className="public-ledger" id="panel-auditor" role="tabpanel" aria-labelledby="tab-auditor">
       <div className="section-header ledger-header-row">
         <div>
-          <h2 className="section-title">🌐 Public Transparency &amp; Fraud Prevention Ledger</h2>
+          <h2 className="section-title">
+            <GlobeIcon aria-hidden="true" />
+            <span>Public Transparency Ledger</span>
+          </h2>
           <p className="section-subtext">
-            Crowdsourced recruitment threat intelligence and anonymized compensation transparency
-            powered by cryptographic verification.
+            Transparent compensation insights contributed with candidate consent, alongside a community
+            fraud blacklist supported by cryptographic evidence fingerprints.
           </p>
         </div>
         <button
@@ -102,7 +147,8 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
           className="btn-danger btn-large"
           onClick={() => setIsReportModalOpen(true)}
         >
-          🚨 Report Recruitment Fraud
+          <AlertCircleIcon aria-hidden="true" />
+          <span>Report recruitment fraud</span>
         </button>
       </div>
 
@@ -117,7 +163,7 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
           className={`ledger-tab ${activeTab === 'benchmarks' ? 'active' : ''}`}
           onClick={() => setActiveTab('benchmarks')}
         >
-          📊 Anonymized Compensation Benchmarks
+          Anonymized compensation benchmarks
         </button>
         <button
           type="button"
@@ -128,7 +174,7 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
           className={`ledger-tab ${activeTab === 'blacklist' ? 'active' : ''}`}
           onClick={() => setActiveTab('blacklist')}
         >
-          🛡️ Community Fraud Blacklist ({blacklistEntries.length})
+          Community fraud blacklist ({blacklistEntries.length})
         </button>
       </div>
 
@@ -141,24 +187,69 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
           aria-labelledby="tab-sub-benchmarks"
         >
           <div className="benchmarks-intro">
-            <h3>Verified Regional Compensation Distributions (LPA)</h3>
-            <p className="text-muted">
-              Aggregated strictly from consent-approved employment offers and regional market datasets.
-              Candidate names and employer identities are 100% withheld in compliance with candidate consent.
-            </p>
+            <div className="privacy-callout">
+              <ShieldIcon aria-hidden="true" />
+              <div>
+                <strong>Candidate privacy guaranteed</strong>
+                <p>
+                  Figures below combine published industry reference datasets with live offers where candidates
+                  opted in to aggregate sharing. All candidate names and offer IDs are omitted.
+                </p>
+              </div>
+            </div>
+
+            <div className="benchmarks-controls-row">
+              <input
+                type="text"
+                value={benchmarkSearch}
+                onChange={(e) => setBenchmarkSearch(e.target.value)}
+                placeholder="Filter by role name..."
+                className="search-input-sm"
+                aria-label="Filter benchmarks by role name"
+              />
+              <span className="text-muted text-sm">
+                Showing {processedBenchmarks.length} of {aggregatedBenchmarks.length} roles
+              </span>
+            </div>
           </div>
 
           <div className="table-responsive">
-            <table className="ledger-table" aria-label="Regional Compensation Benchmarks">
+            <table className="ledger-table" aria-label="Regional compensation benchmarks">
               <thead>
                 <tr>
-                  <th scope="col">Designation / Role</th>
-                  <th scope="col">Reference dataset (illustrative)</th>
-                  <th scope="col">Live consent-verified</th>
+                  <th scope="col">
+                    <button
+                      type="button"
+                      className="table-sort-btn"
+                      onClick={() => handleSort('role')}
+                    >
+                      Role {sortField === 'role' ? (sortOrder === 'asc' ? '↑' : '↓') : ''}
+                    </button>
+                  </th>
+                  <th scope="col">
+                    <button
+                      type="button"
+                      className="table-sort-btn"
+                      onClick={() => handleSort('refMedian')}
+                    >
+                      Reference ranges (illustrative){' '}
+                      {sortField === 'refMedian' ? (sortOrder === 'asc' ? '↑' : '↓') : ''}
+                    </button>
+                  </th>
+                  <th scope="col">
+                    <button
+                      type="button"
+                      className="table-sort-btn"
+                      onClick={() => handleSort('liveMedian')}
+                    >
+                      Contributed by consenting candidates{' '}
+                      {sortField === 'liveMedian' ? (sortOrder === 'asc' ? '↑' : '↓') : ''}
+                    </button>
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {aggregatedBenchmarks.map((b) => (
+                {processedBenchmarks.map((b) => (
                   <tr key={b.role}>
                     <td>
                       <strong>{b.role}</strong>
@@ -168,7 +259,7 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
                         <strong>Median: ₹{b.medianLpa} LPA</strong>
                       </div>
                       <div className="text-muted text-sm">
-                        Range: ₹{b.minLpa} – ₹{b.maxLpa} LPA &bull; {b.sampleCount.toLocaleString()} samples
+                        Range: ₹{b.minLpa} – ₹{b.maxLpa} LPA &bull; {b.sampleCount.toLocaleString()} reference samples
                       </div>
                     </td>
                     <td>
@@ -199,6 +290,20 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
           role="tabpanel"
           aria-labelledby="tab-sub-blacklist"
         >
+          <div className="blacklist-guide-box">
+            <p>
+              <strong>Status definitions:</strong>
+            </p>
+            <ul>
+              <li>
+                <strong>Confirmed fraud:</strong> Verified by authorized company representatives with matching evidence fingerprints.
+              </li>
+              <li>
+                <strong>Under review:</strong> Community reports received and currently being verified.
+              </li>
+            </ul>
+          </div>
+
           <div className="blacklist-controls-row">
             <div className="filter-buttons" role="group" aria-label="Filter by fraud status">
               {(['All', 'Verified Fraud', 'Under Review'] as const).map((status) => (
@@ -208,7 +313,11 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
                   className={`filter-btn ${blacklistFilter === status ? 'active' : ''}`}
                   onClick={() => setBlacklistFilter(status)}
                 >
-                  {status}
+                  {status === 'Verified Fraud'
+                    ? 'Confirmed fraud'
+                    : status === 'Under Review'
+                    ? 'Under review'
+                    : 'All'}
                 </button>
               ))}
             </div>
@@ -218,23 +327,23 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
                 type="text"
                 value={searchFilter}
                 onChange={(e) => setSearchFilter(e.target.value)}
-                placeholder="Search target email, company, or evidence hash..."
+                placeholder="Search target email, company, or fingerprint..."
                 className="search-input-sm"
-                aria-label="Search blacklist by target or hash"
+                aria-label="Search blacklist by target or fingerprint"
               />
             </div>
           </div>
 
           <div className="table-responsive">
-            <table className="ledger-table" aria-label="Community Fraud Blacklist">
+            <table className="ledger-table" aria-label="Community fraud blacklist">
               <thead>
                 <tr>
-                  <th scope="col">Target Entity</th>
+                  <th scope="col">Target entity</th>
                   <th scope="col">Type</th>
                   <th scope="col">Status</th>
                   <th scope="col">Reports</th>
-                  <th scope="col">Cryptographic Evidence Hash</th>
-                  <th scope="col">Ecosystem Risk</th>
+                  <th scope="col">Evidence fingerprint</th>
+                  <th scope="col">Risk level</th>
                 </tr>
               </thead>
               <tbody>
@@ -256,8 +365,8 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
                           <span
                             key={i}
                             className="evidence-hash-chip font-mono"
-                            title={`Full Evidence SHA-256: ${h}`}
-                            aria-label={`Evidence Hash: ${h}`}
+                            title={`Full evidence SHA-256: ${h}`}
+                            aria-label={`Evidence fingerprint: ${h}`}
                           >
                             {h.slice(0, 10)}...{h.slice(-6)}
                           </span>
@@ -277,7 +386,7 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
                                   ? '#f59e0b'
                                   : '#10b981',
                             }}
-                            aria-label={`Ecosystem risk for ${entry.target}`}
+                            aria-label={`Risk level for ${entry.target}`}
                             aria-valuenow={entry.ecosystemRisk}
                             aria-valuemin={0}
                             aria-valuemax={100}

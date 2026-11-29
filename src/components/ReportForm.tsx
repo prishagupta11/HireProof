@@ -1,14 +1,15 @@
 /**
  * @file src/components/ReportForm.tsx
- * Modal dialog for reporting fraudulent recruiters, fake offers, or spoofed companies.
- * Computes client-side SHA-256 evidence hashes and immediately updates community risk.
+ * Modal dialog for reporting fraudulent recruiters, fake offers, or spoofed organizations.
+ * Computes client-side SHA-256 evidence fingerprint; no files are ever uploaded.
  */
 
 import React, { useState, useEffect, useRef } from 'react';
 import { sha256Hex } from '../core/hash';
 import { isValidEvidenceHash } from '../core/blacklist';
+import { AlertCircleIcon, ShieldIcon } from './Icons';
 
-interface ReportFormProps {
+export interface ReportFormProps {
   isOpen: boolean;
   onClose: () => void;
   onSubmitReport: (data: {
@@ -95,7 +96,7 @@ export const ReportForm: React.FC<ReportFormProps> = ({
       const hash = await sha256Hex(buffer);
       setEvidenceHash(hash);
     } catch {
-      setError('Failed to compute evidence hash from selected file.');
+      setError('Failed to compute evidence fingerprint from the selected file.');
     } finally {
       setIsHashing(false);
     }
@@ -106,17 +107,17 @@ export const ReportForm: React.FC<ReportFormProps> = ({
     setError('');
 
     if (!target.trim()) {
-      setError('Please provide the recruiter email or company name.');
+      setError('Please provide the recruiter email address or organization name.');
       return;
     }
 
     if (!reason.trim() || reason.trim().length < 5) {
-      setError('Please provide a descriptive explanation (minimum 5 characters).');
+      setError('Please provide an explanation of the fraud (minimum 5 characters).');
       return;
     }
 
     if (!isValidEvidenceHash(evidenceHash)) {
-      setError('Invalid evidence hash: Must be a 64-character hexadecimal SHA-256 string.');
+      setError('Invalid evidence fingerprint: Must be a 64-character hexadecimal SHA-256 string.');
       return;
     }
 
@@ -148,15 +149,31 @@ export const ReportForm: React.FC<ReportFormProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h3 id="report-modal-title">🚨 Report Recruitment Fraud &amp; Impersonation</h3>
+          <h3 id="report-modal-title" className="modal-title-with-icon">
+            <AlertCircleIcon aria-hidden="true" />
+            <span>Report recruitment fraud</span>
+          </h3>
           <button
             type="button"
             className="modal-close-btn"
             onClick={onClose}
-            aria-label="Close fraud reporting modal"
+            aria-label="Close dialog"
           >
             ✕
           </button>
+        </div>
+
+        {/* Client-side Privacy Explanation */}
+        <div className="privacy-callout">
+          <ShieldIcon aria-hidden="true" />
+          <div>
+            <strong>Client-side verification only</strong>
+            <p>
+              When you select an evidence file (e.g. fraudulent email or offer PDF), only its SHA-256
+              fingerprint is computed locally in your browser. The file itself is never uploaded to any
+              server.
+            </p>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="report-form">
@@ -167,44 +184,44 @@ export const ReportForm: React.FC<ReportFormProps> = ({
           )}
 
           <div className="form-group">
-            <label htmlFor="report-target-type">Entity Type</label>
+            <label htmlFor="report-target-type">Entity type</label>
             <select
               id="report-target-type"
               value={targetType}
               onChange={(e) => setTargetType(e.target.value as 'email' | 'company')}
             >
-              <option value="email">Recruiter Email Address</option>
-              <option value="company">Company / Agency Name</option>
+              <option value="email">Recruiter email address</option>
+              <option value="company">Company or agency name</option>
             </select>
           </div>
 
           <div className="form-group">
-            <label htmlFor="report-target-input">Target Entity</label>
+            <label htmlFor="report-target-input">Target entity</label>
             <input
               id="report-target-input"
               ref={firstInputRef}
               type="text"
               value={target}
               onChange={(e) => setTarget(e.target.value)}
-              placeholder={targetType === 'email' ? 'e.g. recruiter@fake-hr.com' : 'e.g. Apex Placement Scam Ltd'}
+              placeholder={targetType === 'email' ? 'recruiter@fake-domain.com' : 'Suspect Recruiting Agency'}
               required
             />
           </div>
 
           <div className="form-group">
-            <label htmlFor="report-reason-input">Reason &amp; Fraud Category</label>
+            <label htmlFor="report-reason-input">Reason and details</label>
             <textarea
               id="report-reason-input"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="Describe fraudulent activity (e.g., advance fee demand, forged offer letter, fake interview)..."
+              placeholder="Describe the activity (e.g. advance fee request, fake interview, forged offer letter)..."
               rows={3}
               required
             />
           </div>
 
           <div className="form-group">
-            <span className="field-group-label">Evidence Verification (SHA-256 Digest)</span>
+            <span className="field-group-label">Evidence verification (SHA-256 fingerprint)</span>
             <div className="radio-toggle-group">
               <label className="radio-label">
                 <input
@@ -214,7 +231,7 @@ export const ReportForm: React.FC<ReportFormProps> = ({
                   checked={evidenceMode === 'file'}
                   onChange={() => setEvidenceMode('file')}
                 />
-                Upload Evidence File (Auto-Hashed)
+                <span>Select evidence file (computed locally)</span>
               </label>
               <label className="radio-label">
                 <input
@@ -224,7 +241,7 @@ export const ReportForm: React.FC<ReportFormProps> = ({
                   checked={evidenceMode === 'hash'}
                   onChange={() => setEvidenceMode('hash')}
                 />
-                Paste 64-char Hex Hash
+                <span>Paste 64-character SHA-256 fingerprint</span>
               </label>
             </div>
 
@@ -234,12 +251,12 @@ export const ReportForm: React.FC<ReportFormProps> = ({
                   type="file"
                   id="evidence-file"
                   onChange={handleFileUpload}
-                  aria-label="Upload evidence file to compute SHA-256 hash"
+                  aria-label="Upload evidence file to compute SHA-256 fingerprint"
                 />
-                {isHashing && <p className="text-muted">Computing cryptographic hash...</p>}
+                {isHashing && <p className="text-muted">Computing SHA-256 fingerprint...</p>}
                 {fileName && !isHashing && (
                   <p className="file-chosen-notice">
-                    File: <strong>{fileName}</strong>
+                    Selected file: <strong>{fileName}</strong>
                   </p>
                 )}
               </div>
@@ -248,14 +265,14 @@ export const ReportForm: React.FC<ReportFormProps> = ({
                 type="text"
                 value={evidenceHash}
                 onChange={(e) => setEvidenceHash(e.target.value)}
-                placeholder="Paste 64-character hex SHA-256 hash..."
+                placeholder="Paste 64-character hexadecimal SHA-256 fingerprint..."
                 className="font-mono"
               />
             )}
 
             {evidenceHash && (
               <div className="computed-hash-preview">
-                <small>Evidence Fingerprint: </small>
+                <small>Evidence fingerprint: </small>
                 <code>{evidenceHash.slice(0, 20)}...{evidenceHash.slice(-8)}</code>
               </div>
             )}
@@ -266,7 +283,7 @@ export const ReportForm: React.FC<ReportFormProps> = ({
               Cancel
             </button>
             <button type="submit" className="btn-danger">
-              Submit Community Report
+              Submit report
             </button>
           </div>
         </form>

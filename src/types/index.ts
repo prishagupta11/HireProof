@@ -5,6 +5,32 @@
 
 export type Role = 'candidate' | 'hr' | 'auditor';
 
+export type AccountType = 'candidate' | 'hr';
+
+export interface UserAccount {
+  id: string;
+  fullName: string;
+  email: string;
+  accountType: AccountType;
+  company?: string;
+  saltHex: string;
+  passwordHashHex: string;
+  createdAt: string;
+}
+
+export interface AuthSession {
+  user: {
+    id: string;
+    fullName: string;
+    email: string;
+    accountType: AccountType;
+    company?: string;
+  };
+  isSample?: boolean;
+  expiresAt: number;
+  lastActivityAt: number;
+}
+
 export type Action =
   | 'upload_offer'
   | 'verify_offer'
@@ -116,6 +142,8 @@ export interface OfficialDomainEntry {
 
 export interface HrApproval {
   approvedBy: string;
+  approvedById?: string;
+  approvedByCompany?: string;
   approvedAt: string;
   signature: string;
   publicKeyJwk: JsonWebKey;
@@ -123,12 +151,15 @@ export interface HrApproval {
 
 export interface OfferDiscrepancy {
   flaggedBy: string;
+  flaggedById?: string;
   flaggedAt: string;
   reason: string;
 }
 
 export interface OfferItem {
   id: string;
+  reference?: string;
+  ownerId?: string;
   candidateName: string;
   rawText: string;
   offerHash: string;
@@ -140,6 +171,17 @@ export interface OfferItem {
   hrApproval?: HrApproval;
   discrepancies?: OfferDiscrepancy[];
   createdAt: string;
+}
+
+export interface AppStoreState {
+  currentRole: Role;
+  offers: OfferItem[];
+  blacklistEntries: BlacklistEntry[];
+  fraudReports: FraudReport[];
+  expiringLinks: ExpiringLink[];
+  officialDomains: Record<string, string[]>;
+  hrKeyPair: CryptoKeyPair | null;
+  hrPublicKeyJwk: JsonWebKey | null;
 }
 
 export interface VerificationContext {

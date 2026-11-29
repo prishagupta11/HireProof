@@ -1,10 +1,12 @@
 /**
  * @file src/components/CandidatePortal.tsx
- * Candidate interface for uploading offer letters, running verification,
- * inspecting explainable trust findings, and configuring granular privacy consent.
+ * Three-step candidate verification workflow for HireProof:
+ * Step 1: Add your offer letter (paste or upload, local-only processing).
+ * Step 2: Check the details we found (editable extracted metadata).
+ * Step 3: Your result (plain-language summary, trust gauge, concerns/looks fine, checklist, sharing).
  */
 
-import React, { useState, useId, useCallback, useRef } from 'react';
+import React, { useState, useId, useCallback, useRef, useEffect } from 'react';
 import type {
   ExpiringLink,
   OfferItem,
@@ -17,9 +19,19 @@ import { extractMetadata } from '../core/extractMetadata';
 import { cleanOfferText, MAX_OFFER_TEXT_LENGTH } from '../core/sanitize';
 import { runVerification } from '../core/detection';
 import { DEFAULT_CONSENT_SETTINGS } from '../core/consent';
+import { generateOfferReference } from '../core/reference';
+import { getRuleCopy, getVerdictDisplay } from '../core/ruleCopy';
 import { DEMO_SCENARIOS, type DemoScenario } from '../data/seed';
 import { TrustBadge } from './TrustBadge';
 import { ConsentPanel } from './ConsentPanel';
+import {
+  ShieldIcon,
+  CheckIcon,
+  AlertTriangleIcon,
+  CopyIcon,
+  ArrowRightIcon,
+  ArrowLeftIcon,
+} from './Icons';
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -31,6 +43,9 @@ interface CandidatePortalProps {
   onSaveOffer: (offer: OfferItem) => void;
   onUpdateConsent: (offerId: string, consent: typeof DEFAULT_CONSENT_SETTINGS) => void;
   onCreateLink: (offerId: string, ttlHours: number) => Promise<ExpiringLink>;
+  isSampleUser?: boolean;
+  selectedOfferToView?: OfferItem | null;
+  onClearSelectedOffer?: () => void;
 }
 
 export const CandidatePortal: React.FC<CandidatePortalProps> = ({
@@ -41,11 +56,18 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
   onSaveOffer,
   onUpdateConsent,
   onCreateLink,
+  isSampleUser = false,
+  selectedOfferToView = null,
+  onClearSelectedOffer,
 }) => {
-  // Stable draft ID per intake session / demo load
-  const [draftId, setDraftId] = useState<string>(() => `draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+  // Stepper state: 1: Add letter, 2: Check details, 3: Result
+  const [step, setStep] = useState<1 | 2 | 3>(1);
 
-  const [candidateName, setCandidateName] = useState<string>('Aarav Sharma');
+  // Stable draft ID and human-friendly reference
+  const [draftId, setDraftId] = useState<string>(() => `draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+  const [offerReference, setOfferReference] = useState<string>(() => generateOfferReference());
+
+  const [candidateName, setCandidateName] = useState<string>('Candidate');
   const [rawText, setRawText] = useState<string>('');
   const [fileName, setFileName] = useState<string>('');
   const [fileType, setFileType] = useState<'text' | 'pdf'>('text');
@@ -54,15 +76,16 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
   const [fileError, setFileError] = useState<string>('');
   const [lengthWarning, setLengthWarning] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [isSampleSectionOpen, setIsSampleSectionOpen] = useState<boolean>(isSampleUser);
 
-  // Copy feedback states
-  const [copiedId, setCopiedId] = useState<boolean>(false);
+  // Copy buttons feedback
+  const [copiedRef, setCopiedRef] = useState<boolean>(false);
   const [copiedHash, setCopiedHash] = useState<boolean>(false);
 
-  // Request counter to guard async hashing against out-of-order race conditions
+  // Guard async hashing against race conditions
   const hashRequestIdRef = useRef<number>(0);
 
-  // Editable metadata state
+  // Editable extracted metadata state
   const [company, setCompany] = useState<string>('');
   const [role, setRole] = useState<string>('');
   const [baseCtcLpa, setBaseCtcLpa] = useState<string>('');
@@ -70,6 +93,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
   const [recruiterEmail, setRecruiterEmail] = useState<string>('');
   const [issueDate, setIssueDate] = useState<string>('');
   const [joiningDate, setJoiningDate] = useState<string>('');
+  const [confidenceMap, setConfidenceMap] = useState<Record<string, number>>({});
 
   // Active verified offer state
   const [currentOffer, setCurrentOffer] = useState<OfferItem | null>(null);
@@ -77,7 +101,23 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
 
   const hashInputId = useId();
 
-  // Asynchronously compute hash while discarding out-of-order stale requests
+  // If a specific offer was requested to be viewed (e.g. from My Offers)
+  useEffect(() => {
+    if (selectedOfferToView) {
+      setCurrentOffer(selectedOfferToView);
+      setVerificationResult(selectedOfferToView.verificationResult);
+      setOfferReference(selectedOfferToView.reference || generateOfferReference());
+      setDraftId(selectedOfferToView.id);
+      setRawText(selectedOfferToView.rawText);
+      setCompany(selectedOfferToView.metadata.company || '');
+      setRole(selectedOfferToView.metadata.role || '');
+      setCandidateName(selectedOfferToView.candidateName);
+      setOfferHash(selectedOfferToView.offerHash);
+      setStep(3);
+    }
+  }, [selectedOfferToView]);
+
+  // Compute SHA-256 hash
   const computeAndSetHash = useCallback(async (text: string) => {
     const currentReqId = ++hashRequestIdRef.current;
     if (!text.trim()) {
@@ -91,7 +131,119 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
     }
   }, []);
 
-  // Load predefined demo scenarios for 2-minute judge walkthrough
+  // Handle typing raw text
+  const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const originalText = e.target.value;
+    if (originalText.length > MAX_OFFER_TEXT_LENGTH) {
+      setLengthWarning(
+        `Character limit reached (${MAX_OFFER_TEXT_LENGTH.toLocaleString()} characters). Extra characters were not included.`
+      );
+    } else {
+      setLengthWarning('');
+    }
+
+    const safeText = cleanOfferText(originalText);
+    setRawText(safeText);
+    setFileName('');
+    setFileType('text');
+    setPdfNote('');
+    setFileError('');
+
+    computeAndSetHash(safeText);
+
+    // Live metadata extraction
+    const extracted = extractMetadata(safeText);
+    setCompany(extracted.company || '');
+    setRole(extracted.role || '');
+    setBaseCtcLpa(extracted.baseCtcLpa !== null ? String(extracted.baseCtcLpa) : '');
+    setBonusLpa(extracted.bonusLpa !== null ? String(extracted.bonusLpa) : '');
+    setRecruiterEmail(extracted.recruiterEmail || '');
+    setIssueDate(extracted.issueDate || '');
+    setJoiningDate(extracted.joiningDate || '');
+    setConfidenceMap(extracted.confidence || {});
+  };
+
+  // Handle file uploads
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setFileError('');
+    setLengthWarning('');
+
+    const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+    if (extension !== '.txt' && extension !== '.pdf') {
+      setFileError('Please select a .txt or .pdf file.');
+      e.target.value = '';
+      return;
+    }
+
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      setFileError('The file exceeds the maximum size limit of 5 MB.');
+      e.target.value = '';
+      return;
+    }
+
+    setFileName(file.name);
+
+    if (extension === '.pdf') {
+      setFileType('pdf');
+      const reader = new FileReader();
+      reader.onload = async (evt) => {
+        try {
+          const buffer = evt.target?.result as ArrayBuffer;
+          if (buffer) {
+            const currentReqId = ++hashRequestIdRef.current;
+            const hash = await sha256Hex(buffer);
+            if (currentReqId === hashRequestIdRef.current) {
+              setOfferHash(hash);
+            }
+          }
+          setPdfNote(
+            'PDF files are hashed directly as raw bytes. Please review and confirm the extracted details below.'
+          );
+        } catch {
+          setFileError('Could not read the PDF file. Please try pasting the text instead.');
+        }
+      };
+      reader.onerror = () => setFileError('Error reading file.');
+      reader.readAsArrayBuffer(file);
+    } else {
+      setFileType('text');
+      const reader = new FileReader();
+      reader.onload = async (evt) => {
+        try {
+          const text = (evt.target?.result as string) || '';
+          if (text.length > MAX_OFFER_TEXT_LENGTH) {
+            setLengthWarning(
+              `The file was trimmed to the maximum length of ${MAX_OFFER_TEXT_LENGTH.toLocaleString()} characters.`
+            );
+          }
+          const safeText = cleanOfferText(text);
+          setRawText(safeText);
+          setPdfNote('');
+
+          await computeAndSetHash(safeText);
+
+          const extracted = extractMetadata(safeText);
+          setCompany(extracted.company || '');
+          setRole(extracted.role || '');
+          setBaseCtcLpa(extracted.baseCtcLpa !== null ? String(extracted.baseCtcLpa) : '');
+          setBonusLpa(extracted.bonusLpa !== null ? String(extracted.bonusLpa) : '');
+          setRecruiterEmail(extracted.recruiterEmail || '');
+          setIssueDate(extracted.issueDate || '');
+          setJoiningDate(extracted.joiningDate || '');
+          setConfidenceMap(extracted.confidence || {});
+        } catch {
+          setFileError('Error processing text file content.');
+        }
+      };
+      reader.onerror = () => setFileError('Error reading file.');
+      reader.readAsText(file);
+    }
+  };
+
+  // Load a demo scenario
   const handleLoadDemo = useCallback(
     async (scenario: DemoScenario) => {
       const newDraftId = `draft-${Date.now()}-${scenario.id}`;
@@ -102,14 +254,10 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
       setPdfNote('');
       setFileError('');
       setLengthWarning('');
-
-      // Keep original offer text exactly as defined
       setRawText(scenario.rawText);
 
-      // Guarded async hash computation
       await computeAndSetHash(scenario.rawText);
 
-      // Auto-extract metadata from raw text
       const extracted = extractMetadata(scenario.rawText);
       setCompany(extracted.company || '');
       setRole(extracted.role || '');
@@ -118,191 +266,80 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
       setRecruiterEmail(extracted.recruiterEmail || '');
       setIssueDate(extracted.issueDate || '');
       setJoiningDate(extracted.joiningDate || '');
-
-      setVerificationResult(null);
-      setCurrentOffer(null);
+      setConfidenceMap(extracted.confidence || {});
     },
     [computeAndSetHash]
   );
 
-  // File upload handler (.txt or .pdf) with size, error and extension guards
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setFileError('');
-    setPdfNote('');
-    setLengthWarning('');
-
-    // 1. File size limit check (5 MB)
-    if (file.size > MAX_FILE_SIZE_BYTES) {
-      setFileError('File exceeds 5 MB limit. Please select a smaller document.');
-      return;
-    }
-
-    // 2. Extension validation
-    const lowerName = file.name.toLowerCase();
-    const isTxt = lowerName.endsWith('.txt') || file.type === 'text/plain';
-    const isPdf = lowerName.endsWith('.pdf') || file.type === 'application/pdf';
-
-    if (!isTxt && !isPdf) {
-      setFileError('Unsupported file type. Please upload a .txt or .pdf document.');
-      return;
-    }
+  // Run the verification engine and progress to Step 3
+  const handleRunVerification = async () => {
+    if (!rawText.trim() && !offerHash) return;
 
     setIsProcessing(true);
-    setFileName(file.name);
-    const newDraftId = `draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setDraftId(newDraftId);
-
     try {
-      if (isPdf) {
-        setFileType('pdf');
-        const buffer = await file.arrayBuffer();
-        const rawByteHash = await sha256Hex(buffer);
-        setOfferHash(rawByteHash);
-        setPdfNote(
-          'Note: PDF binary raw bytes have been cryptographically hashed. In accordance with architectural boundaries, PDF text extraction is out of scope. Please paste or verify key fields manually below.'
-        );
-        setIsProcessing(false);
-      } else {
-        setFileType('text');
-        const reader = new FileReader();
+      const parsedBase = baseCtcLpa ? parseFloat(baseCtcLpa) : null;
+      const parsedBonus = bonusLpa ? parseFloat(bonusLpa) : null;
 
-        reader.onerror = () => {
-          setFileError('Failed to read file from disk. Please check permissions or try again.');
-          setIsProcessing(false);
-        };
+      const refinedMetadata: OfferMetadata = {
+        company: company.trim() || null,
+        role: role.trim() || null,
+        baseCtcLpa: parsedBase !== null && !isNaN(parsedBase) ? parsedBase : null,
+        bonusLpa: parsedBonus !== null && !isNaN(parsedBonus) ? parsedBonus : null,
+        recruiterEmail: recruiterEmail.trim() || null,
+        issueDate: issueDate.trim() || null,
+        joiningDate: joiningDate.trim() || null,
+        confidence: confidenceMap,
+      };
 
-        reader.onload = async (event) => {
-          try {
-            const raw = String(event.target?.result || '');
-            const cleaned = cleanOfferText(raw);
-            if (raw.length > MAX_OFFER_TEXT_LENGTH) {
-              setLengthWarning('Offer text exceeds maximum 50,000 characters limit. Content has been truncated.');
-            }
+      const effectiveHash = offerHash || (await sha256Hex(normalizeOfferText(rawText)));
 
-            setRawText(cleaned);
-            await computeAndSetHash(cleaned);
+      const context: VerificationContext = {
+        existingOffers,
+        officialDomains,
+        blacklistEntries,
+        fraudReports,
+        joiningDateCandidate: joiningDate.trim() || null,
+      };
 
-            const extracted = extractMetadata(cleaned);
-            setCompany(extracted.company || '');
-            setRole(extracted.role || '');
-            setBaseCtcLpa(extracted.baseCtcLpa !== null ? String(extracted.baseCtcLpa) : '');
-            setBonusLpa(extracted.bonusLpa !== null ? String(extracted.bonusLpa) : '');
-            setRecruiterEmail(extracted.recruiterEmail || '');
-            setIssueDate(extracted.issueDate || '');
-            setJoiningDate(extracted.joiningDate || '');
-          } catch {
-            setFileError('An unexpected error occurred while parsing the text file.');
-          } finally {
-            setIsProcessing(false);
-          }
-        };
+      const result = runVerification(
+        {
+          rawText,
+          offerHash: effectiveHash,
+          metadata: refinedMetadata,
+          offerId: draftId,
+        },
+        context
+      );
 
-        reader.readAsText(file);
-      }
-    } catch {
-      setFileError('Failed to process file.');
+      const offerItem: OfferItem = {
+        id: draftId,
+        reference: offerReference,
+        candidateName: candidateName.trim() || 'Candidate',
+        rawText,
+        offerHash: effectiveHash,
+        fileType,
+        fileName: fileName || (fileType === 'pdf' ? 'Uploaded_Document.pdf' : 'Pasted_Offer.txt'),
+        metadata: refinedMetadata,
+        consent: currentOffer?.consent || DEFAULT_CONSENT_SETTINGS,
+        verificationResult: result,
+        createdAt: currentOffer?.createdAt || new Date().toISOString(),
+      };
+
+      setCurrentOffer(offerItem);
+      setVerificationResult(result);
+      onSaveOffer(offerItem);
+      setStep(3);
+    } finally {
       setIsProcessing(false);
     }
   };
 
-  // Textarea input: Preserve exact raw user keystrokes without entity encoding
-  const handleTextChange = async (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const raw = e.target.value;
-
-    if (raw.length > MAX_OFFER_TEXT_LENGTH) {
-      setLengthWarning('Offer text exceeds maximum 50,000 characters limit. Content has been truncated.');
-    } else {
-      setLengthWarning('');
-    }
-
-    const cleaned = cleanOfferText(raw);
-    setRawText(cleaned);
-    setFileType('text');
-    setPdfNote('');
-    setFileError('');
-
-    await computeAndSetHash(cleaned);
-
-    if (cleaned.trim()) {
-      const extracted = extractMetadata(cleaned);
-      if (extracted.company) setCompany(extracted.company);
-      if (extracted.role) setRole(extracted.role);
-      if (extracted.baseCtcLpa !== null) setBaseCtcLpa(String(extracted.baseCtcLpa));
-      if (extracted.bonusLpa !== null) setBonusLpa(String(extracted.bonusLpa));
-      if (extracted.recruiterEmail) setRecruiterEmail(extracted.recruiterEmail);
-      if (extracted.issueDate) setIssueDate(extracted.issueDate);
-      if (extracted.joiningDate) setJoiningDate(extracted.joiningDate);
-    }
-  };
-
-  const handleRunVerification = async () => {
-    let activeHash = offerHash;
-    if (!activeHash) {
-      if (rawText.trim()) {
-        activeHash = await sha256Hex(normalizeOfferText(rawText));
-        setOfferHash(activeHash);
-      } else {
-        return;
-      }
-    }
-
-    const metadata: OfferMetadata = {
-      company: company.trim() || null,
-      role: role.trim() || null,
-      baseCtcLpa: baseCtcLpa ? parseFloat(baseCtcLpa) : null,
-      bonusLpa: bonusLpa ? parseFloat(bonusLpa) : null,
-      recruiterEmail: recruiterEmail.trim() || null,
-      issueDate: issueDate.trim() || null,
-      joiningDate: joiningDate.trim() || null,
-      confidence: {},
-    };
-
-    const context: VerificationContext = {
-      existingOffers,
-      officialDomains,
-      blacklistEntries,
-      fraudReports,
-    };
-
-    // Pass stable draftId so re-running verification never false-matches itself
-    const result = runVerification(
-      {
-        rawText,
-        offerHash: activeHash,
-        metadata,
-        offerId: draftId,
-      },
-      context
-    );
-
-    setVerificationResult(result);
-
-    const newOffer: OfferItem = {
-      id: draftId,
-      candidateName: candidateName.trim() || 'Anonymous Candidate',
-      rawText,
-      offerHash: activeHash,
-      fileType,
-      fileName: fileName || (fileType === 'pdf' ? 'Uploaded_Document.pdf' : 'Pasted_Offer.txt'),
-      metadata,
-      consent: currentOffer?.consent || DEFAULT_CONSENT_SETTINGS,
-      verificationResult: result,
-      createdAt: currentOffer?.createdAt || new Date().toISOString(),
-    };
-
-    setCurrentOffer(newOffer);
-    onSaveOffer(newOffer);
-  };
-
-  const copyToClipboard = (text: string, type: 'id' | 'hash') => {
+  const copyToClipboard = (text: string, type: 'ref' | 'hash') => {
     if (navigator.clipboard) {
       navigator.clipboard.writeText(text).then(() => {
-        if (type === 'id') {
-          setCopiedId(true);
-          setTimeout(() => setCopiedId(false), 2000);
+        if (type === 'ref') {
+          setCopiedRef(true);
+          setTimeout(() => setCopiedRef(false), 2000);
         } else {
           setCopiedHash(true);
           setTimeout(() => setCopiedHash(false), 2000);
@@ -311,262 +348,369 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
     }
   };
 
+  const handleStartFresh = () => {
+    if (onClearSelectedOffer) onClearSelectedOffer();
+    setStep(1);
+    setRawText('');
+    setFileName('');
+    setOfferHash('');
+    setCurrentOffer(null);
+    setVerificationResult(null);
+    setDraftId(`draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+    setOfferReference(generateOfferReference());
+  };
+
+  // Group findings into Concerns and Looks fine
+  const concerns = verificationResult
+    ? verificationResult.findings.filter((f) => f.pointsDeducted > 0)
+    : [];
+  const positiveFindings = verificationResult
+    ? verificationResult.findings.filter((f) => f.pointsDeducted === 0)
+    : [];
+
+  const verdictDisplay = verificationResult
+    ? getVerdictDisplay(verificationResult.verdict)
+    : null;
+
   return (
-    <div className="candidate-portal" id="panel-candidate" role="tabpanel" aria-labelledby="tab-candidate">
-      {/* 2-Minute Demo Scenario Strip */}
-      <section className="demo-scenarios-strip" aria-labelledby="demo-strip-title">
-        <div className="demo-strip-header">
-          <h2 id="demo-strip-title" className="demo-strip-heading">
-            ⚡ Quick-Demo Scenarios (PromptWars 2-Minute Walkthrough)
-          </h2>
-          <span className="demo-strip-tag">Click to populate live verification state</span>
-        </div>
-        <div className="demo-buttons-grid">
-          {DEMO_SCENARIOS.map((scenario) => (
+    <div className="candidate-portal-wrapper">
+      {/* Three-Step Stepper Navigation */}
+      <nav className="stepper-nav" aria-label="Verification progress">
+        <ol className="stepper-list">
+          <li className={`stepper-item ${step === 1 ? 'active' : step > 1 ? 'completed' : ''}`}>
             <button
-              key={scenario.id}
               type="button"
-              className="btn-demo-scenario"
-              onClick={() => handleLoadDemo(scenario)}
+              className="stepper-btn"
+              onClick={() => setStep(1)}
+              aria-current={step === 1 ? 'step' : undefined}
             >
-              <span className="scenario-label">{scenario.label}</span>
-              <span className="scenario-desc">{scenario.description}</span>
+              <span className="step-number">{step > 1 ? <CheckIcon size={14} /> : '1'}</span>
+              <span className="step-text">
+                <span className="step-label">Step 1</span>
+                <span className="step-title">Add your offer letter</span>
+              </span>
             </button>
-          ))}
-        </div>
-      </section>
+          </li>
 
-      {/* Main Ingestion & Verification Area */}
-      <section className="portal-main-section" aria-labelledby="portal-intake-heading">
-        <h2 id="portal-intake-heading" className="section-title">
-          📥 Offer Intake &amp; Cryptographic Fingerprinting
-        </h2>
+          <li className={`stepper-item ${step === 2 ? 'active' : step > 2 ? 'completed' : ''}`}>
+            <button
+              type="button"
+              className="stepper-btn"
+              onClick={() => {
+                if (rawText.trim() || offerHash) setStep(2);
+              }}
+              disabled={!rawText.trim() && !offerHash}
+              aria-current={step === 2 ? 'step' : undefined}
+            >
+              <span className="step-number">{step > 2 ? <CheckIcon size={14} /> : '2'}</span>
+              <span className="step-text">
+                <span className="step-label">Step 2</span>
+                <span className="step-title">Check the details</span>
+              </span>
+            </button>
+          </li>
 
-        <div className="portal-grid">
-          {/* Left Column: Input Form */}
-          <div className="intake-card">
-            <div className="form-group">
-              <label htmlFor="candidate-name-input">Candidate Full Name</label>
-              <input
-                id="candidate-name-input"
-                type="text"
-                value={candidateName}
-                onChange={(e) => setCandidateName(e.target.value)}
-                placeholder="Candidate Name..."
-              />
-            </div>
+          <li className={`stepper-item ${step === 3 ? 'active' : ''}`}>
+            <button
+              type="button"
+              className="stepper-btn"
+              onClick={() => {
+                if (verificationResult) setStep(3);
+              }}
+              disabled={!verificationResult}
+              aria-current={step === 3 ? 'step' : undefined}
+            >
+              <span className="step-number">3</span>
+              <span className="step-text">
+                <span className="step-label">Step 3</span>
+                <span className="step-title">Your result</span>
+              </span>
+            </button>
+          </li>
+        </ol>
+      </nav>
 
-            <div className="form-group">
-              <label htmlFor="offer-file-upload">Upload Offer Document (.txt or .pdf, max 5 MB)</label>
-              <input
-                id="offer-file-upload"
-                type="file"
-                accept=".txt,.pdf"
-                onChange={handleFileUpload}
-              />
-            </div>
+      {/* STEP 1: Add your offer letter */}
+      {step === 1 && (
+        <section className="step-card" aria-labelledby="step1-heading">
+          <div className="section-header">
+            <h2 id="step1-heading" className="section-title">Step 1: Add your offer letter</h2>
+            <p className="section-subtext">
+              Paste the text of your offer letter or upload a .txt or .pdf document. Your file stays on this device and only an anonymous fingerprint is kept.
+            </p>
+          </div>
 
-            {fileError && (
-              <div className="alert alert-danger" role="alert">
-                <strong>Upload Error:</strong> {fileError}
+          {/* Privacy Note */}
+          <div className="privacy-callout">
+            <ShieldIcon size={18} />
+            <span>
+              <strong>Local privacy guarantee:</strong> Your document is analyzed in your browser. We never transmit or store your raw document text or recruiter email addresses.
+            </span>
+          </div>
+
+          <div className="portal-grid">
+            {/* File Intake Column */}
+            <div className="intake-card">
+              <div className="form-group">
+                <label htmlFor="file-upload">Upload an offer file (.txt or .pdf, up to 5 MB)</label>
+                <input
+                  id="file-upload"
+                  type="file"
+                  accept=".txt,.pdf"
+                  onChange={handleFileUpload}
+                  className="file-input"
+                />
+                {fileError && <p className="field-error" role="alert">{fileError}</p>}
+                {fileName && (
+                  <p className="file-success">
+                    <CheckIcon size={14} /> Loaded: <strong>{fileName}</strong>
+                  </p>
+                )}
+                {pdfNote && <p className="field-hint">{pdfNote}</p>}
               </div>
-            )}
 
-            {lengthWarning && (
-              <div className="alert alert-warning" role="alert">
-                <strong>Notice:</strong> {lengthWarning}
+              <div className="form-group">
+                <div className="label-row">
+                  <label htmlFor="offer-text-input">Or paste your offer letter text</label>
+                  <span className="char-count">
+                    {rawText.length.toLocaleString()} / {MAX_OFFER_TEXT_LENGTH.toLocaleString()} characters
+                  </span>
+                </div>
+                <textarea
+                  id="offer-text-input"
+                  rows={14}
+                  value={rawText}
+                  onChange={handleTextChange}
+                  placeholder="Paste the complete text of your offer letter here..."
+                  className="offer-textarea"
+                />
+                {lengthWarning && <p className="field-warning" role="alert">{lengthWarning}</p>}
               </div>
-            )}
 
-            {pdfNote && (
-              <div className="alert alert-info" role="status">
-                <strong>PDF Notice:</strong> {pdfNote}
-              </div>
-            )}
-
-            <div className="form-group">
-              <label htmlFor="raw-offer-text">Or Paste Offer Letter Text</label>
-              <textarea
-                id="raw-offer-text"
-                value={rawText}
-                onChange={handleTextChange}
-                placeholder="Paste the full offer letter text here..."
-                rows={9}
-              />
-            </div>
-
-            {offerHash && (
-              <div className="hash-banner">
-                <label htmlFor={hashInputId}>Deterministic SHA-256 Digest:</label>
-                <div className="hash-display-row">
+              {offerHash && (
+                <div className="hash-banner">
+                  <label htmlFor={hashInputId}>Deterministic document fingerprint (SHA-256):</label>
                   <input
                     id={hashInputId}
                     type="text"
                     readOnly
                     value={offerHash}
-                    className="font-mono hash-input"
+                    className="hash-input font-mono"
                   />
                 </div>
-              </div>
-            )}
-          </div>
-
-          {/* Right Column: Extracted Metadata Verification */}
-          <div className="metadata-card">
-            <div className="card-header">
-              <h3>Extracted Key Parameters</h3>
-              <span className="subtext">Auto-detected via heuristics; editable by candidate</span>
+              )}
             </div>
 
-            <div className="metadata-fields-grid">
-              <div className="form-group">
-                <label htmlFor="meta-company">Company Name</label>
-                <input
-                  id="meta-company"
-                  type="text"
-                  value={company}
-                  onChange={(e) => setCompany(e.target.value)}
-                  placeholder="e.g. Google India Pvt Ltd"
-                />
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="meta-role">Designation / Role</label>
-                <input
-                  id="meta-role"
-                  type="text"
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                  placeholder="e.g. Software Engineer"
-                />
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="meta-base-ctc">Base CTC (LPA)</label>
-                <input
-                  id="meta-base-ctc"
-                  type="number"
-                  step="0.1"
-                  value={baseCtcLpa}
-                  onChange={(e) => setBaseCtcLpa(e.target.value)}
-                  placeholder="e.g. 24"
-                />
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="meta-bonus">Bonus (LPA)</label>
-                <input
-                  id="meta-bonus"
-                  type="number"
-                  step="0.1"
-                  value={bonusLpa}
-                  onChange={(e) => setBonusLpa(e.target.value)}
-                  placeholder="e.g. 4"
-                />
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="meta-recruiter-email">Recruiter Email</label>
-                <input
-                  id="meta-recruiter-email"
-                  type="email"
-                  value={recruiterEmail}
-                  onChange={(e) => setRecruiterEmail(e.target.value)}
-                  placeholder="e.g. recruitment@google.com"
-                />
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="meta-issue-date">Issue Date</label>
-                <input
-                  id="meta-issue-date"
-                  type="text"
-                  value={issueDate}
-                  onChange={(e) => setIssueDate(e.target.value)}
-                  placeholder="e.g. 15/03/2026"
-                />
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="meta-joining-date">Joining Date</label>
-                <input
-                  id="meta-joining-date"
-                  type="text"
-                  value={joiningDate}
-                  onChange={(e) => setJoiningDate(e.target.value)}
-                  placeholder="e.g. 01/05/2026"
-                />
-              </div>
-            </div>
-
-            <div className="verify-action-block">
+            {/* Quick Demo Scenarios Accordion */}
+            <div className="sample-scenarios-sidebar">
               <button
                 type="button"
-                className="btn-primary btn-large w-full"
-                onClick={handleRunVerification}
-                disabled={isProcessing || (!rawText.trim() && !offerHash)}
+                className="sample-accordion-toggle"
+                onClick={() => setIsSampleSectionOpen(!isSampleSectionOpen)}
+                aria-expanded={isSampleSectionOpen}
               >
-                🔍 Run Smart Verification Engine
+                <span>Try a sample offer letter (sample data)</span>
+                <span>{isSampleSectionOpen ? '▲' : '▼'}</span>
               </button>
+
+              {isSampleSectionOpen && (
+                <div className="sample-scenarios-list">
+                  <p className="text-muted text-sm" style={{ marginBottom: '0.75rem' }}>
+                    Select a pre-configured scenario to evaluate the detection engine:
+                  </p>
+                  {DEMO_SCENARIOS.map((scenario) => (
+                    <button
+                      key={scenario.id}
+                      type="button"
+                      className="demo-scenario-card"
+                      onClick={() => handleLoadDemo(scenario)}
+                    >
+                      <div className="demo-card-title">{scenario.label}</div>
+                      <p className="demo-card-desc">{scenario.description}</p>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
-        </div>
-      </section>
 
-      {/* Verification Results Section */}
-      {verificationResult && currentOffer && (
-        <section
-          className="verification-results-section"
-          aria-labelledby="results-heading"
-          aria-live="polite"
-        >
-          <div className="results-header-row">
-            <div>
-              <h2 id="results-heading" className="section-title">
-                Verification Assessment &amp; Trust Breakdown
-              </h2>
-              <p className="text-muted">
-                Transparent evaluation using multi-tier domain checks, benchmark heuristics, and
-                clause analysis.
-              </p>
+          <div className="step-actions">
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={!rawText.trim() && !offerHash}
+              onClick={() => setStep(2)}
+            >
+              Next: Check details found <ArrowRightIcon size={16} />
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* STEP 2: Check the details we found */}
+      {step === 2 && (
+        <section className="step-card" aria-labelledby="step2-heading">
+          <div className="section-header">
+            <h2 id="step2-heading" className="section-title">Step 2: Check the details we found</h2>
+            <p className="section-subtext">
+              Review the information extracted from your offer letter. You can correct any field before running verification.
+            </p>
+          </div>
+
+          <div className="metadata-form-grid">
+            <div className="form-group">
+              <label htmlFor="meta-company">Company name</label>
+              <input
+                id="meta-company"
+                type="text"
+                value={company}
+                onChange={(e) => setCompany(e.target.value)}
+                placeholder="e.g. Google India Pvt Ltd"
+              />
             </div>
-            <div className="verdict-banner">
+
+            <div className="form-group">
+              <label htmlFor="meta-role">Designation or job title</label>
+              <input
+                id="meta-role"
+                type="text"
+                value={role}
+                onChange={(e) => setRole(e.target.value)}
+                placeholder="e.g. Software Engineer"
+              />
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="meta-ctc">Base CTC (LPA)</label>
+              <input
+                id="meta-ctc"
+                type="number"
+                step="0.1"
+                value={baseCtcLpa}
+                onChange={(e) => setBaseCtcLpa(e.target.value)}
+                placeholder="e.g. 18.5"
+              />
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="meta-bonus">Bonus or performance incentives (LPA)</label>
+              <input
+                id="meta-bonus"
+                type="number"
+                step="0.1"
+                value={bonusLpa}
+                onChange={(e) => setBonusLpa(e.target.value)}
+                placeholder="e.g. 2.5"
+              />
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="meta-email">Recruiter email address</label>
+              <input
+                id="meta-email"
+                type="email"
+                value={recruiterEmail}
+                onChange={(e) => setRecruiterEmail(e.target.value)}
+                placeholder="e.g. recruiter@company.com"
+              />
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="meta-issue-date">Offer issue date</label>
+              <input
+                id="meta-issue-date"
+                type="text"
+                value={issueDate}
+                onChange={(e) => setIssueDate(e.target.value)}
+                placeholder="DD/MM/YYYY"
+              />
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="meta-joining-date">Joining date</label>
+              <input
+                id="meta-joining-date"
+                type="text"
+                value={joiningDate}
+                onChange={(e) => setJoiningDate(e.target.value)}
+                placeholder="DD/MM/YYYY"
+              />
+            </div>
+          </div>
+
+          <div className="step-actions split">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setStep(1)}
+            >
+              <ArrowLeftIcon size={16} /> Back to document
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={handleRunVerification}
+              disabled={isProcessing}
+            >
+              {isProcessing ? 'Verifying offer...' : 'Run Smart Verification Engine'}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* STEP 3: Your result */}
+      {step === 3 && verificationResult && currentOffer && (
+        <section className="step-card" aria-labelledby="step3-heading">
+          <div className="results-banner-card">
+            <div className="results-banner-header">
+              <div>
+                <span className="results-kicker">Verification summary</span>
+                <h2 id="step3-heading" className="results-headline">
+                  {verdictDisplay?.label}
+                </h2>
+                <p className="results-summary-text">
+                  {verdictDisplay?.description}
+                </p>
+              </div>
               <TrustBadge status={verificationResult.verdict} size="large" />
             </div>
-          </div>
 
-          {/* Offer ID and Full Hash Display with Copy Buttons */}
-          <div className="offer-identifiers-banner">
-            <div className="identifier-row">
-              <span className="identifier-label">Offer ID:</span>
-              <code className="font-mono identifier-code">{currentOffer.id}</code>
-              <button
-                type="button"
-                className="btn-secondary btn-sm"
-                onClick={() => copyToClipboard(currentOffer.id, 'id')}
-                aria-label="Copy Offer ID to clipboard"
-              >
-                {copiedId ? '✓ Copied ID' : 'Copy ID'}
-              </button>
-            </div>
-            <div className="identifier-row">
-              <span className="identifier-label">Full SHA-256 Fingerprint:</span>
-              <code className="font-mono identifier-code hash-wrap">{currentOffer.offerHash}</code>
-              <button
-                type="button"
-                className="btn-secondary btn-sm"
-                onClick={() => copyToClipboard(currentOffer.offerHash, 'hash')}
-                aria-label="Copy full SHA-256 hash to clipboard"
-              >
-                {copiedHash ? '✓ Copied Hash' : 'Copy Hash'}
-              </button>
+            {/* Reference and Fingerprint Identifiers */}
+            <div className="identifiers-box">
+              <div className="identifier-row">
+                <span className="identifier-label">Offer ID:</span>
+                <span className="identifier-val font-mono font-bold">{currentOffer.reference || currentOffer.id}</span>
+                <button
+                  type="button"
+                  className="copy-btn"
+                  onClick={() => copyToClipboard(currentOffer.reference || currentOffer.id, 'ref')}
+                  aria-label="Copy reference"
+                >
+                  {copiedRef ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+                  <span>{copiedRef ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+
+              <div className="identifier-row">
+                <span className="identifier-label">Full SHA-256 Fingerprint:</span>
+                <span className="identifier-val font-mono hash-display">{currentOffer.offerHash}</span>
+                <button
+                  type="button"
+                  className="copy-btn"
+                  onClick={() => copyToClipboard(currentOffer.offerHash, 'hash')}
+                  aria-label="Copy SHA-256 fingerprint"
+                >
+                  {copiedHash ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+                  <span>{copiedHash ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
             </div>
           </div>
 
           <div className="results-details-grid">
             {/* Trust Gauge Visual */}
             <div className="trust-gauge-card">
-              <h3>Trust Confidence Score</h3>
+              <h3>Trust score</h3>
               <div className="gauge-wrapper">
                 <svg
                   className="gauge-svg"
@@ -590,39 +734,94 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
                   </text>
                 </svg>
               </div>
-
               <div className="score-summary-band">
-                <span>Band: </span>
-                <strong>{verificationResult.verdict}</strong>
+                <span>Assessment: </span>
+                <strong>{verdictDisplay?.label}</strong>
               </div>
             </div>
 
-            {/* Findings List */}
-            <div className="findings-card">
-              <h3>Explainable Findings ({verificationResult.findings.length})</h3>
-              <ul className="findings-list">
-                {verificationResult.findings.map((f, idx) => (
-                  <li key={`${f.ruleId}-${idx}`} className={`finding-item finding-${f.severity}`}>
-                    <div className="finding-top-row">
-                      <span className={`finding-severity-pill severity-${f.severity}`}>
-                        {f.severity.toUpperCase()}
-                      </span>
-                      {f.pointsDeducted > 0 ? (
-                        <span className="finding-points-deducted">
-                          -{f.pointsDeducted} pts
-                        </span>
-                      ) : (
-                        <span className="finding-points-neutral">No deduction</span>
-                      )}
-                    </div>
-                    <p className="finding-message">{f.message}</p>
-                  </li>
-                ))}
-              </ul>
+            {/* Structured Findings: Concerns & Looks fine */}
+            <div className="findings-container">
+              {concerns.length > 0 && (
+                <div className="findings-group">
+                  <h3 className="findings-group-title concerns">
+                    <AlertTriangleIcon size={18} />
+                    <span>Concerns to review ({concerns.length})</span>
+                  </h3>
+                  <ul className="findings-list">
+                    {concerns.map((f, i) => {
+                      const copy = getRuleCopy(f.ruleId);
+                      return (
+                        <li key={`concern-${i}`} className="finding-item concern">
+                          <div className="finding-header">
+                            <span className="finding-title">{copy.title}</span>
+                            <span className="finding-impact negative">
+                              Lowered your trust score by {f.pointsDeducted}
+                            </span>
+                          </div>
+                          <p className="finding-explanation">{copy.explanation}</p>
+                          <div className="finding-next-step">
+                            <strong>Recommended next step:</strong> {copy.nextStep}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
+              {positiveFindings.length > 0 && (
+                <div className="findings-group">
+                  <h3 className="findings-group-title positive">
+                    <CheckIcon size={18} />
+                    <span>Looks fine ({positiveFindings.length})</span>
+                  </h3>
+                  <ul className="findings-list">
+                    {positiveFindings.map((f, i) => {
+                      const copy = getRuleCopy(f.ruleId);
+                      return (
+                        <li key={`positive-${i}`} className="finding-item positive">
+                          <div className="finding-header">
+                            <span className="finding-title">{copy.title}</span>
+                            <span className="finding-impact neutral">No deduction</span>
+                          </div>
+                          <p className="finding-explanation">{copy.explanation}</p>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Granular Privacy Consent Panel for Verified Offer */}
+          {/* Action Checklist */}
+          <div className="checklist-card">
+            <h3>Suggested next steps</h3>
+            <ul className="action-checklist">
+              {verificationResult.verdict === 'High Risk' ? (
+                <>
+                  <li>Do not pay any application fees, equipment charges, or security deposits.</li>
+                  <li>Do not share government identification documents, passports, or banking numbers.</li>
+                  <li>Contact the verified employer directly through their official public website.</li>
+                </>
+              ) : verificationResult.verdict === 'Caution' ? (
+                <>
+                  <li>Ask the recruiter to email you from their official corporate domain.</li>
+                  <li>Request formal written documentation for any missing contractual terms.</li>
+                  <li>Compare the salary package against regional compensation benchmarks below.</li>
+                </>
+              ) : (
+                <>
+                  <li>Review the full legal offer terms before signing.</li>
+                  <li>Confirm notice period and joining date timelines with your current employer.</li>
+                  <li>Use the sharing settings below if you need to share a masked copy with third parties.</li>
+                </>
+              )}
+            </ul>
+          </div>
+
+          {/* Privacy & Sharing Settings */}
           <ConsentPanel
             offer={currentOffer}
             onUpdateConsent={(id, c) => {
@@ -631,6 +830,23 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
             }}
             onCreateLink={onCreateLink}
           />
+
+          <div className="step-actions split" style={{ marginTop: '2rem' }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setStep(2)}
+            >
+              <ArrowLeftIcon size={16} /> Edit details
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleStartFresh}
+            >
+              Verify another offer
+            </button>
+          </div>
         </section>
       )}
     </div>

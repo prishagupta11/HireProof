@@ -216,6 +216,8 @@ export const SEED_BLACKLIST_ENTRIES: BlacklistEntry[] = [
 export const INITIAL_OFFERS: OfferItem[] = [
   {
     id: 'offer-google-seed-01',
+    reference: 'HP-9K2M-4P7W',
+    ownerId: 'sample-candidate-01',
     candidateName: 'Ananya Roy',
     rawText: `[Archived Record: SEED-GGL-001]\n` + DEMO_RAW_TEXTS.genuineGoogle,
     offerHash: '7e0d8b213bc68c9f39ca44f91fca1a48f0b4e41ec33a0a5b1e4a9499c4751b80',
@@ -274,6 +276,8 @@ export const INITIAL_OFFERS: OfferItem[] = [
   },
   {
     id: 'offer-infosys-seed-02',
+    reference: 'HP-3X8Y-6T2N',
+    ownerId: 'sample-candidate-02',
     candidateName: 'Kavita Rao',
     rawText: `[Archived Record: SEED-INF-002]\n` + DEMO_RAW_TEXTS.genuineInfosys,
     offerHash: 'a238dc2c043111e59bc3a44a92a7b59d546a1a210aded6972f15081909a61624',
@@ -332,6 +336,8 @@ export const INITIAL_OFFERS: OfferItem[] = [
   },
   {
     id: 'offer-amazon-seed-03',
+    reference: 'HP-5R9Q-8L4K',
+    ownerId: 'sample-candidate-03',
     candidateName: 'Divya Mohan',
     rawText: `[Archived Record: SEED-AMZ-003]\n` + DEMO_RAW_TEXTS.freemailAmazon,
     offerHash: 'd05acc366a867bca84dc8e34abf84b5069f91e2a818fc3d374207fe76b516523',
@@ -378,6 +384,8 @@ export const INITIAL_OFFERS: OfferItem[] = [
   },
   {
     id: 'offer-lookalike-seed-04',
+    reference: 'HP-7H2V-9M5C',
+    ownerId: 'sample-candidate-04',
     candidateName: 'Sanjay Gupta',
     rawText: `[Archived Record: SEED-LOOKALIKE-004]\n` + DEMO_RAW_TEXTS.lookalikeGoogle,
     offerHash: '882917d0316defcbf750610568a11be61a36751d0ecbcb6661df7a6731d93fac',
@@ -430,6 +438,8 @@ export const INITIAL_OFFERS: OfferItem[] = [
   },
   {
     id: 'offer-outlier-seed-05',
+    reference: 'HP-4W8E-2Z6D',
+    ownerId: 'sample-candidate-05',
     candidateName: 'Arjun Nambiar',
     rawText: `[Archived Record: SEED-OUTLIER-005]\n` + DEMO_RAW_TEXTS.outlierMicrosoft,
     offerHash: '25ea583200fa16d9a3a0b0bdfe9b65d729e2b6595cad51da04388ea49c7f8cb4',
@@ -482,6 +492,8 @@ export const INITIAL_OFFERS: OfferItem[] = [
   },
   {
     id: 'offer-duplicate-baseline-06',
+    reference: 'HP-6B3N-7J9F',
+    ownerId: 'sample-candidate-06',
     candidateName: 'Baseline Archived Employee',
     rawText: DEMO_RAW_TEXTS.duplicateBaseline,
     offerHash: DEMO_HASHES.duplicateBaseline,

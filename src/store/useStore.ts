@@ -1,12 +1,14 @@
 /**
  * @file src/store/useStore.ts
- * Central state store with localStorage persistence, safe try/catch error boundaries,
- * RBAC authorization enforcement, and reactive subscription hooks.
+ * Central state store for HireProof.
+ * Coordinates offers, verified corporate domain registries, cryptographic keypairs,
+ * fraud blacklist entries, expiring shared links, and contextual RBAC boundaries.
  */
 
 import { useState, useEffect, useCallback } from 'react';
 import type {
   Action,
+  AppStoreState,
   BlacklistEntry,
   ConsentSettings,
   ExpiringLink,
@@ -14,9 +16,14 @@ import type {
   OfferItem,
   Role,
 } from '../types';
-import { can } from '../core/rbac';
-import { generateSigningKeyPair, signOfferHash, exportPublicKeyJwk } from '../core/signing';
+import { can, canManageOffer, type AuthContextUser } from '../core/rbac';
+import { generateOfferReference } from '../core/reference';
 import { submitFraudReport, confirmFraudByHr } from '../core/blacklist';
+import {
+  generateSigningKeyPair,
+  exportPublicKeyJwk,
+  signOfferHash,
+} from '../core/signing';
 import { createExpiringLink as coreCreateExpiringLink } from '../core/consent';
 import {
   INITIAL_OFFERS,
@@ -26,23 +33,14 @@ import {
 } from '../data/seed';
 
 const STORAGE_KEYS = {
-  ROLE: 'offertrust_role',
-  OFFERS: 'offertrust_offers',
-  BLACKLIST: 'offertrust_blacklist',
-  REPORTS: 'offertrust_reports',
-  LINKS: 'offertrust_links',
+  ROLE: 'hireproof_role',
+  OFFERS: 'hireproof_offers',
+  BLACKLIST: 'hireproof_blacklist',
+  REPORTS: 'hireproof_reports',
+  LINKS: 'hireproof_links',
 };
 
-export interface AppStoreState {
-  currentRole: Role;
-  offers: OfferItem[];
-  blacklistEntries: BlacklistEntry[];
-  fraudReports: FraudReport[];
-  expiringLinks: ExpiringLink[];
-  officialDomains: Record<string, string[]>;
-  hrKeyPair: CryptoKeyPair | null;
-  hrPublicKeyJwk: JsonWebKey | null;
-}
+export type { AppStoreState };
 
 // Memory fallback if localStorage is blocked or unavailable
 const memoryFallback: Record<string, string> = {};
@@ -86,7 +84,11 @@ function loadInitialState(): AppStoreState {
     if (rawOffers) {
       const parsed = JSON.parse(rawOffers);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        savedOffers = parsed;
+        // Ensure all offers have a reference
+        savedOffers = parsed.map((o) => ({
+          ...o,
+          reference: o.reference || generateOfferReference(),
+        }));
       }
     }
 
@@ -157,7 +159,7 @@ if (typeof crypto !== 'undefined' && crypto.subtle) {
 }
 
 /**
- * Custom React hook providing access to the OfferTrust reactive store and actions.
+ * Custom React hook providing access to the HireProof reactive store and actions.
  */
 export function useStore() {
   const [state, setState] = useState<AppStoreState>(currentState);
@@ -176,46 +178,94 @@ export function useStore() {
     notifyListeners();
   }, []);
 
-  const addOffer = useCallback((offer: OfferItem) => {
-    if (!can(currentState.currentRole, 'upload_offer')) {
-      throw new Error(`Unauthorized: Role "${currentState.currentRole}" cannot upload offers.`);
+  const addOffer = useCallback((offer: OfferItem, user?: AuthContextUser | null) => {
+    const effectiveRole = user ? user.accountType : currentState.currentRole;
+    if (!can(effectiveRole, 'upload_offer')) {
+      throw new Error(`Unauthorized: Role "${effectiveRole}" cannot upload offers.`);
     }
 
-    const updated = [offer, ...currentState.offers];
+    const offerToSave: OfferItem = {
+      ...offer,
+      reference: offer.reference || generateOfferReference(),
+      ownerId: user ? user.id : offer.ownerId,
+    };
+
+    const updated = [offerToSave, ...currentState.offers];
     currentState = { ...currentState, offers: updated };
     safeStorageSet(STORAGE_KEYS.OFFERS, JSON.stringify(updated));
     notifyListeners();
   }, []);
 
-  const upsertOffer = useCallback((offer: OfferItem) => {
-    if (!can(currentState.currentRole, 'upload_offer')) {
-      throw new Error(`Unauthorized: Role "${currentState.currentRole}" cannot upload offers.`);
+  const upsertOffer = useCallback((offer: OfferItem, user?: AuthContextUser | null) => {
+    const effectiveRole = user ? user.accountType : currentState.currentRole;
+    if (!can(effectiveRole, 'upload_offer')) {
+      throw new Error(`Unauthorized: Role "${effectiveRole}" cannot upload offers.`);
     }
 
-    const exists = currentState.offers.some((o) => o.id === offer.id);
+    const offerToSave: OfferItem = {
+      ...offer,
+      reference: offer.reference || generateOfferReference(),
+      ownerId: user ? user.id : offer.ownerId,
+    };
+
+    if (user && !canManageOffer(user, offerToSave, 'upload_offer')) {
+      throw new Error('Unauthorized: You can only edit your own offers.');
+    }
+
+    const exists = currentState.offers.some((o: OfferItem) => o.id === offerToSave.id);
     const updated = exists
-      ? currentState.offers.map((o) => (o.id === offer.id ? offer : o))
-      : [offer, ...currentState.offers];
+      ? currentState.offers.map((o: OfferItem) => (o.id === offerToSave.id ? offerToSave : o))
+      : [offerToSave, ...currentState.offers];
 
     currentState = { ...currentState, offers: updated };
     safeStorageSet(STORAGE_KEYS.OFFERS, JSON.stringify(updated));
     notifyListeners();
   }, []);
 
-  const updateConsent = useCallback((offerId: string, consent: ConsentSettings) => {
-    if (!can(currentState.currentRole, 'configure_consent')) {
-      throw new Error(`Unauthorized: Role "${currentState.currentRole}" cannot configure consent.`);
+  const deleteOffer = useCallback((offerId: string, user?: AuthContextUser | null) => {
+    const target = currentState.offers.find((o: OfferItem) => o.id === offerId);
+    if (!target) return;
+
+    if (user && !canManageOffer(user, target, 'upload_offer')) {
+      throw new Error('Unauthorized: You can only delete your own offers.');
     }
 
-    const updated = currentState.offers.map((o) => (o.id === offerId ? { ...o, consent } : o));
+    const updated = currentState.offers.filter((o: OfferItem) => o.id !== offerId);
     currentState = { ...currentState, offers: updated };
     safeStorageSet(STORAGE_KEYS.OFFERS, JSON.stringify(updated));
     notifyListeners();
   }, []);
 
-  const createLink = useCallback(async (offerId: string, ttlHours: number): Promise<ExpiringLink> => {
-    if (!can(currentState.currentRole, 'configure_consent')) {
-      throw new Error(`Unauthorized: Role "${currentState.currentRole}" cannot generate expiring links.`);
+  const updateConsent = useCallback((offerId: string, consent: ConsentSettings, user?: AuthContextUser | null) => {
+    const effectiveRole = user ? user.accountType : currentState.currentRole;
+    if (!can(effectiveRole, 'configure_consent')) {
+      throw new Error(`Unauthorized: Role "${effectiveRole}" cannot configure consent.`);
+    }
+
+    const target = currentState.offers.find((o: OfferItem) => o.id === offerId);
+    if (target && user && !canManageOffer(user, target, 'configure_consent')) {
+      throw new Error('Unauthorized: You can only configure consent for your own offers.');
+    }
+
+    const updated = currentState.offers.map((o: OfferItem) => (o.id === offerId ? { ...o, consent } : o));
+    currentState = { ...currentState, offers: updated };
+    safeStorageSet(STORAGE_KEYS.OFFERS, JSON.stringify(updated));
+    notifyListeners();
+  }, []);
+
+  const createLink = useCallback(async (
+    offerId: string,
+    ttlHours: number,
+    user?: AuthContextUser | null
+  ): Promise<ExpiringLink> => {
+    const effectiveRole = user ? user.accountType : currentState.currentRole;
+    if (!can(effectiveRole, 'configure_consent')) {
+      throw new Error(`Unauthorized: Role "${effectiveRole}" cannot generate expiring links.`);
+    }
+
+    const target = currentState.offers.find((o: OfferItem) => o.id === offerId);
+    if (target && user && !canManageOffer(user, target, 'configure_consent')) {
+      throw new Error('Unauthorized: You can only share your own offers.');
     }
 
     const link = await coreCreateExpiringLink(offerId, ttlHours);
@@ -226,14 +276,30 @@ export function useStore() {
     return link;
   }, []);
 
-  const approveAndSignOffer = useCallback(async (offerId: string, hrName: string) => {
-    if (!can(currentState.currentRole, 'approve_sign')) {
-      throw new Error(`Unauthorized: Role "${currentState.currentRole}" cannot approve or digitally sign offers.`);
+  const approveAndSignOffer = useCallback(async (
+    offerId: string,
+    hrIdentity: string | { id?: string; fullName: string; company?: string }
+  ) => {
+    const hrObj = typeof hrIdentity === 'string'
+      ? { fullName: hrIdentity, id: undefined, company: undefined }
+      : hrIdentity;
+
+    const authUser: AuthContextUser | null = hrObj.company
+      ? { id: hrObj.id || 'hr-user', accountType: 'hr', company: hrObj.company }
+      : null;
+
+    const effectiveRole = authUser ? authUser.accountType : currentState.currentRole;
+    if (!can(effectiveRole, 'approve_sign')) {
+      throw new Error(`Unauthorized: Role "${effectiveRole}" cannot approve or digitally sign offers.`);
     }
 
-    const targetOffer = currentState.offers.find((o) => o.id === offerId);
+    const targetOffer = currentState.offers.find((o: OfferItem) => o.id === offerId);
     if (!targetOffer) {
       throw new Error('Offer not found.');
+    }
+
+    if (authUser && !canManageOffer(authUser, targetOffer, 'approve_sign')) {
+      throw new Error(`Unauthorized: You can only approve offers issued by ${authUser.company}.`);
     }
 
     // Ensure keypair exists
@@ -247,12 +313,14 @@ export function useStore() {
 
     const signature = await signOfferHash(keyPair.privateKey, targetOffer.offerHash);
 
-    const updatedOffers = currentState.offers.map((o) => {
+    const updatedOffers = currentState.offers.map((o: OfferItem) => {
       if (o.id === offerId) {
         return {
           ...o,
           hrApproval: {
-            approvedBy: hrName || 'Authorized HR Verifier',
+            approvedBy: hrObj.fullName || 'Authorized HR Verifier',
+            approvedById: hrObj.id,
+            approvedByCompany: hrObj.company,
             approvedAt: new Date().toISOString(),
             signature,
             publicKeyJwk: jwk!,
@@ -267,16 +335,39 @@ export function useStore() {
     notifyListeners();
   }, []);
 
-  const flagDiscrepancy = useCallback((offerId: string, reason: string, hrName: string) => {
-    if (!can(currentState.currentRole, 'audit_discrepancies')) {
-      throw new Error(`Unauthorized: Role "${currentState.currentRole}" cannot flag discrepancies.`);
+  const flagDiscrepancy = useCallback((
+    offerId: string,
+    reason: string,
+    hrIdentity: string | { id?: string; fullName: string; company?: string }
+  ) => {
+    const hrObj = typeof hrIdentity === 'string'
+      ? { fullName: hrIdentity, id: undefined, company: undefined }
+      : hrIdentity;
+
+    const authUser: AuthContextUser | null = hrObj.company
+      ? { id: hrObj.id || 'hr-user', accountType: 'hr', company: hrObj.company }
+      : null;
+
+    const effectiveRole = authUser ? authUser.accountType : currentState.currentRole;
+    if (!can(effectiveRole, 'audit_discrepancies')) {
+      throw new Error(`Unauthorized: Role "${effectiveRole}" cannot flag discrepancies.`);
     }
 
-    const updatedOffers = currentState.offers.map((o) => {
+    const targetOffer = currentState.offers.find((o: OfferItem) => o.id === offerId);
+    if (!targetOffer) {
+      throw new Error('Offer not found.');
+    }
+
+    if (authUser && !canManageOffer(authUser, targetOffer, 'audit_discrepancies')) {
+      throw new Error(`Unauthorized: You can only flag discrepancies for offers issued by ${authUser.company}.`);
+    }
+
+    const updatedOffers = currentState.offers.map((o: OfferItem) => {
       if (o.id === offerId) {
         const discrepancies = o.discrepancies ? [...o.discrepancies] : [];
         discrepancies.push({
-          flaggedBy: hrName || 'HR Compliance Auditor',
+          flaggedBy: hrObj.fullName || 'HR Compliance Auditor',
+          flaggedById: hrObj.id,
           flaggedAt: new Date().toISOString(),
           reason,
         });
@@ -323,9 +414,10 @@ export function useStore() {
     []
   );
 
-  const confirmFraud = useCallback((target: string) => {
-    if (!can(currentState.currentRole, 'confirm_fraud')) {
-      throw new Error(`Unauthorized: Role "${currentState.currentRole}" cannot confirm fraud.`);
+  const confirmFraud = useCallback((target: string, user?: AuthContextUser | null) => {
+    const effectiveRole = user ? user.accountType : currentState.currentRole;
+    if (!can(effectiveRole, 'confirm_fraud')) {
+      throw new Error(`Unauthorized: Role "${effectiveRole}" cannot confirm fraud.`);
     }
 
     const updatedState = confirmFraudByHr(target, {
@@ -374,6 +466,7 @@ export function useStore() {
     setRole,
     addOffer,
     upsertOffer,
+    deleteOffer,
     updateConsent,
     createLink,
     approveAndSignOffer,

@@ -1,11 +1,12 @@
 /**
  * @file src/components/TrustBadge.tsx
  * Accessible, high-contrast status badge component adhering to WCAG AA guidelines.
- * Never relies on color alone; always displays clear, readable text.
+ * Displays calm, human-friendly status labels with accessible inline SVG icons.
  */
 
 import React from 'react';
 import type { Verdict } from '../types';
+import { CheckIcon, AlertTriangleIcon, AlertCircleIcon, LockIcon } from './Icons';
 
 export type BadgeStatus = Verdict | 'Verified Fraud' | 'Under Review' | 'Tampered' | 'Signed';
 
@@ -15,65 +16,70 @@ interface TrustBadgeProps {
   className?: string;
 }
 
-const BADGE_CONFIG: Record<
-  BadgeStatus,
-  { label: string; bg: string; text: string; border: string; icon: string }
-> = {
+interface BadgeConfig {
+  label: string;
+  bg: string;
+  text: string;
+  border: string;
+  icon: (size: number) => React.ReactNode;
+}
+
+const BADGE_CONFIG: Record<BadgeStatus, BadgeConfig> = {
   'Likely Genuine': {
-    label: 'Likely Genuine',
+    label: 'Looks genuine',
     bg: '#ecfdf5',
     text: '#065f46',
     border: '#a7f3d0',
-    icon: '✓',
+    icon: (s) => <CheckIcon size={s} />,
   },
   Caution: {
-    label: 'Caution',
+    label: 'Proceed with caution',
     bg: '#fffbeb',
     text: '#92400e',
     border: '#fde68a',
-    icon: '!',
+    icon: (s) => <AlertTriangleIcon size={s} />,
   },
   'High Risk': {
-    label: 'High Risk',
+    label: 'High risk – do not share money or documents',
     bg: '#fef2f2',
     text: '#991b1b',
     border: '#fecaca',
-    icon: '✕',
+    icon: (s) => <AlertCircleIcon size={s} />,
   },
   Duplicate: {
-    label: 'Duplicate',
+    label: 'Already on file',
     bg: '#faf5ff',
     text: '#6b21a8',
     border: '#e9d5ff',
-    icon: '⧉',
+    icon: (s) => <AlertTriangleIcon size={s} />,
   },
   'Verified Fraud': {
-    label: 'Verified Fraud',
+    label: 'Confirmed fraud',
     bg: '#fee2e2',
     text: '#7f1d1d',
     border: '#ef4444',
-    icon: '⚠',
+    icon: (s) => <AlertCircleIcon size={s} />,
   },
   'Under Review': {
-    label: 'Under Review',
+    label: 'Under review',
     bg: '#fef3c7',
     text: '#854d0e',
     border: '#f59e0b',
-    icon: '⏳',
+    icon: (s) => <AlertTriangleIcon size={s} />,
   },
   Tampered: {
-    label: 'Tampered',
+    label: 'Document modified',
     bg: '#fdf2f8',
     text: '#831843',
     border: '#f472b6',
-    icon: '⚡',
+    icon: (s) => <AlertCircleIcon size={s} />,
   },
   Signed: {
-    label: 'Digitally Signed',
+    label: 'Digitally signed',
     bg: '#eff6ff',
     text: '#1e40af',
     border: '#93c5fd',
-    icon: '🔒',
+    icon: (s) => <LockIcon size={s} />,
   },
 };
 
@@ -87,6 +93,8 @@ export const TrustBadge: React.FC<TrustBadgeProps> = React.memo(
       large: 'badge-lg',
     }[size];
 
+    const iconSize = size === 'small' ? 12 : size === 'large' ? 18 : 14;
+
     return (
       <span
         className={`trust-badge ${sizeClasses} ${className}`}
@@ -99,9 +107,9 @@ export const TrustBadge: React.FC<TrustBadgeProps> = React.memo(
         aria-label={`Status: ${config.label}`}
       >
         <span className="badge-icon" aria-hidden="true">
-          {config.icon}
+          {config.icon(iconSize)}
         </span>
-        <span className="badge-text">{config.label}</span>
+        <span className="badge-label">{config.label}</span>
       </span>
     );
   }
