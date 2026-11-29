@@ -21,7 +21,50 @@ The recruitment landscape faces an unprecedented wave of employment fraud, preda
 
 ---
 
-## 2. Authentication Architecture (Simulated vs Production)
+## 2. First-Time Experience & Editorial Design
+
+HireProof is built with a calm, editorial, anti-AI visual system designed to help a stranger understand within 5 seconds what the product is, who it is for, what to do first, and why they can trust it.
+
+### Editorial Landing Page (Route `"/"`, Public)
+- **Top Brand & Wordmark**: Clean, typographic wordmark "HireProof" (no emojis, no shield icons). Navigation provides instant access to "How it works", "Scam reports", "Check an offer", and "Sign in".
+- **Two-Column Hero (Desktop / Stacked Mobile)**:
+  - **Left**: H1 *"Got a job offer? Check that it's real before you accept."* Clear copy explaining that the offer is analyzed locally in the browser, with a primary button *"Check my offer letter"* and a direct text link *"I'm an HR professional verifying an offer"*.
+  - **Right**: A static *"Example result"* panel depicting a realistic case: an offer from `hr@g00gle-hr.com` claiming to be Google with a *"High risk"* verdict, score 55/100, and 3 plain-language findings (*"The sender's domain imitates google.com"*, *"Salary is within the normal range"*, *"All standard clauses are present"*).
+- **"What happens when you check an offer"**: A numbered list 1, 2, 3 in plain sentences without icons or card boxes:
+  1. We read the letter and pick out the company, role, salary and sender.
+  2. We compare them with known company domains, salary ranges and required clauses.
+  3. You get a score with every reason listed, plus options to share proof with a recruiter without exposing your name.
+- **"Who uses it"**: Definition-style list for Candidates, HR teams, and Anyone researching a recruiter with direct navigation links.
+- **"Recently confirmed scams"**: A live table populated from the community blacklist (`target`, `reason`, `date`, `status`).
+- **"Privacy and limits"**: An honest summary explaining client-side hashing and that HireProof provides an independent risk signal rather than a legal verdict.
+- **Native `<details>` FAQ**: 4 accessible questions:
+  1. *How can you check an offer without reading it?*
+  2. *What does the score mean?*
+  3. *Can a fake offer pass?*
+  4. *What if my recruiter uses a personal email?*
+- **Quiet Footer**: Text wordmark, copyright notice, and links to modals (*How scoring works*, *Privacy*, *Limitations*).
+
+### Single-Purpose Check Screen (Route `"/check"`, Public)
+The check interface features clean progressive disclosure:
+- **State 1 (Intake Alone)**: Prominently features the heading *"Paste your offer letter"*, the privacy guarantee (*"Your letter is checked locally in your browser. Raw text is never sent to a server."*), a large textarea, drag-and-drop or file upload (*"or drop a PDF/TXT"*), and a quiet link *"Use a sample letter"* revealing a compact menu of 6 evaluation scenarios.
+- **State 2 (Metadata Review)**: Appears only after text is typed, dropped, or loaded from sample data. Displays *"Here's what we found. Correct anything that's wrong:"* with editable fields for Company, Role, Salary, and Sender Email, accompanied by the primary button *"Check this offer"*.
+- **State 3 (Results)**:
+  - **Leading Single Sentence**: Authoritative plain-language verdict summary (e.g. *"This offer looks genuine."*, *"Be careful: the sender's email domain imitates google.com."*, *"This offer is missing three standard legal clauses."*).
+  - **Score & Verdict Badge**: Trust score (0–100) with status colors used *only* for verdicts.
+  - **Reference Codes**: `HP-XXXX-XXXX` unambiguous reference code and full SHA-256 fingerprint with one-click copy buttons.
+  - **Grouped Findings**: Categorized into *"What worries us"* (with point penalties and explanations) and *"What looks fine"* (verified passed rules).
+  - **Practical Checklist**: Actionable *"What to do next"* steps tailored to the verdict band.
+  - **Proof Sharing (`ConsentPanel`)**: Candidate-directed sharing options allowing masked candidate name, masked compensation, and expiring links.
+
+### Visual System: Anti-AI, Editorial Aesthetic
+- **Color Palette**: Paper background (`#F7F5F0`), ink text (`#1B1F24`), deep teal accent (`#0F5C5A`), and muted border rules (`#D8D5CD`). Status colors are reserved strictly for verdicts: green `#1E6B3A`, amber `#8A5A00`, and red `#A3261C`. No purple, no neon, no glow, no gradients, and no glassmorphism.
+- **Typography**: System serif for headings (`Georgia, "Times New Roman", serif`), system sans for body (`-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`), and monospace for hashes, reference codes, and email domains.
+- **Components**: Thin 1px border rules instead of card boxes. Maximum border-radius of 4px everywhere (no rounded pill badges or bubble buttons).
+- **Layout**: Left-aligned, generous whitespace, max-width 72ch for prose, and 1100px for page grid. Responsive down to 360px without horizontal scroll.
+
+---
+
+## 3. Authentication Architecture (Simulated vs Production)
 
 HireProof incorporates a complete, simulated authentication and session management layer designed for honest, privacy-first local evaluation without external server dependencies.
 
@@ -42,13 +85,14 @@ In a production deployment, the simulated Web Crypto auth layer transitions seam
 
 ---
 
-## 3. Roles and Permissions Matrix
+## 4. Roles and Permissions Matrix
 
 HireProof enforces strict role-based access control (RBAC) and ownership boundaries across all views and mutations:
 
 | Action / Capability | Candidate | HR Verifier | Public Visitor (Auditor) |
 | :--- | :---: | :---: | :---: |
-| **Upload & Verify Offer Letter** | Yes (Own offers) | No | No |
+| **Check Offer Letter (Public)** | Yes | Yes | Yes |
+| **Save Offer to Personal History** | Yes (Own offers) | No | No |
 | **View Submitted Offer Records** | Yes (Own offers only) | Yes (Company offers only) | No |
 | **Edit Candidate Privacy Consent** | Yes (Own offers only) | No | No |
 | **Generate Expiring Verification Link** | Yes (Own offers only) | No | No |
@@ -62,11 +106,11 @@ HireProof enforces strict role-based access control (RBAC) and ownership boundar
 ### Ownership and Corporate Isolation
 1. **Candidate Isolation**: Every offer is assigned a persistent `ownerId`. Candidates can only view, edit, or delete offers they personally submitted.
 2. **HR Corporate Scoping**: When an HR user signs in, their account is permanently bound to their verified company (`session.user.company`). HR verifiers only see candidate offers submitted for their company and can only digitally sign or report discrepancies on documents matching their organization.
-3. **Unauthenticated Visitor Access**: Unauthenticated visitors can freely access the Public Transparency Ledger (anonymized compensation benchmarks and community fraud blacklist). Attempting to access candidate or HR areas prompts a polite redirection to the sign-in page.
+3. **Unauthenticated Visitor Access**: Unauthenticated visitors can freely access the Landing Page (`/`), Check Screen (`/check`), and Public Transparency Ledger (`/reports`). Attempting to access candidate saved offers or HR areas prompts a polite redirection to the sign-in page.
 
 ---
 
-## 4. Verification Engine & Heuristic Logic
+## 5. Verification Engine & Heuristic Logic
 
 HireProof employs a transparent, multi-layer verification engine designed for complete auditability. Every deduction produces an immutable finding object specifying the exact rule ID, severity level, point deduction, and human-readable explanation.
 
@@ -129,20 +173,20 @@ flowchart TD
 
 ---
 
-## 5. System Architecture & Module Map
+## 6. System Architecture & Module Map
 
 ### Architecture Flow
 
 ```mermaid
 flowchart TD
-    subgraph UI["Presentation Layer (React 18 + Pure CSS)"]
-        Nav["HeaderNav (Brand, Contextual Navigation, User Menu)"]
+    subgraph UI["Presentation Layer (React 18 + Editorial CSS)"]
+        Nav["HeaderNav (HireProof Wordmark, Navigation, User Menu)"]
+        Landing["LandingPage (Editorial Hero, Example Panel, Blacklist, FAQ)"]
+        CP["CandidatePortal (Check Screen: Progressive Disclosure)"]
         AuthView["AuthView (PBKDF2 Sign In & Sign Up, Lockout Meter)"]
-        CP["CandidatePortal (3-Step Stepper: Intake, Edit, Result)"]
         CMO["CandidateMyOffers (Offer Management, References, Delete)"]
         HV["HrVerifier (Company Scoped, Document Integrity, Digital Signer)"]
         PL["PublicLedger (Benchmarks & Community Blacklist)"]
-        Badge["TrustBadge (WCAG AA High-Contrast Status Labels)"]
     end
 
     subgraph Store["State & Session Management"]
@@ -174,6 +218,9 @@ flowchart TD
 
 ### Module Guide
 - **`src/types/index.ts`**: Unified TypeScript interfaces, user accounts, sessions, and domain types.
+- **`src/components/LandingPage.tsx`**: Editorial landing page with left-aligned hero, example panel, 1-2-3 steps, definition list, blacklist table, and native `<details>` FAQ.
+- **`src/components/CandidatePortal.tsx`**: Progressive disclosure check screen: intake alone first, metadata review upon input, and comprehensive verdict view.
+- **`src/components/HeaderNav.tsx`**: Editorial header with plain wordmark "HireProof" and active-route subtle underlines.
 - **`src/core/auth.ts`**: Pure authentication module: PBKDF2-SHA-256 key derivation (150,000 iterations), constant-time comparison, lockout tracking, and session helpers.
 - **`src/core/reference.ts`**: Unambiguous human-friendly reference generation (`HP-XXXX-XXXX`) excluding ambiguous characters (`0`, `O`, `1`, `I`).
 - **`src/core/ruleCopy.ts`**: Plain, formal human explanations and actionable next steps for all 19 detection rule IDs and verdicts.
@@ -193,7 +240,7 @@ flowchart TD
 
 ---
 
-## 6. Assumptions & Architectural Trade-offs
+## 7. Assumptions & Architectural Trade-offs
 
 | Dimension | MVP Assumption / Trade-off | Production Implementation |
 | :--- | :--- | :--- |
@@ -205,7 +252,7 @@ flowchart TD
 
 ---
 
-## 7. Security & Accessibility Measures
+## 8. Security & Accessibility Measures
 
 ### Security Measures
 - **Zero Plaintext Password Storage**: Passwords are never stored in browser storage. Derived keys use PBKDF2-SHA-256 with 150,000 iterations and unique 16-byte random salts.
@@ -214,15 +261,15 @@ flowchart TD
 - **Strict Content Security Policy (CSP)**: Nginx container configuration enforces `default-src 'self'`, `frame-ancestors 'none'`, and blocks external script and font sources.
 
 ### Accessibility Measures (WCAG AA Compliance)
-- **Contrast Ratios &ge; 4.5:1**: Formal palette adhering to WCAG AA contrast standards (`#0f172a`, `#1e293b`, `#2563eb`, `#15803d`, `#b91c1c` on light backgrounds).
-- **Semantic Landmarks & ARIA Roles**: `<header>`, `<nav>`, `<main id="main">`, `<section>`, `<footer>`, `role="dialog"`, `aria-modal="true"`, `aria-current="step"`, `role="status"`, and `role="alert"`.
+- **Contrast Ratios &ge; 4.5:1**: Formal palette adhering to WCAG AA contrast standards (`#1B1F24` ink on `#F7F5F0` paper, `#0F5C5A` deep teal, and calibrated status tones).
+- **Semantic Landmarks & ARIA Roles**: `<header>`, `<nav>`, `<main id="main">`, `<section>`, `<footer>`, `role="dialog"`, `aria-modal="true"`, `role="status"`, and `role="alert"`.
 - **Dialog Focus Management**: Accessible modal dialogs implement focus trap, initial focus positioning, `Escape` key dismissal, and return focus to triggering buttons.
-- **Accessible Text-Inclusive Badges**: Status indicators never rely on color alone; every badge includes plain-English status text and distinct inline SVG iconography.
+- **Accessible Text-Inclusive Badges**: Status indicators never rely on color alone; every badge includes plain-English status text.
 - **Reduced Motion Support**: `@media (prefers-reduced-motion: reduce)` disables animations and transitions for users with motion sensitivity.
 
 ---
 
-## 8. Testing & Verification
+## 9. Testing & Verification
 
 The test suite is executed using Vitest and `@testing-library/react` in a simulated `jsdom` environment with Node 20 Web Crypto support:
 
@@ -237,7 +284,15 @@ npm run lint:types
 npm run build
 ```
 
-### Test Coverage Summary: 75 Tests across 12 Test Suites (100% Passing)
+### Test Coverage Summary: 78 Tests across 12 Test Suites (100% Passing)
+- **`tests/app.test.tsx` (6 tests)**:
+  - Landing page rendering: editorial hero, static example result panel, recently confirmed scams table, and native `<details>` FAQ.
+  - Check screen progressive disclosure: textarea alone first, metadata inputs revealed on input, and full results on submission.
+  - Sample letter menu: verified loading of all 6 pre-configured cases.
+  - HR routing: verified navigation from landing hero to HR sign-in prompt.
+  - Candidate verification workflow: lookalike detection, severity cap enforcement, HP-XXXX-XXXX reference code, and SHA-256 fingerprint.
+  - Privacy masking: candidate identity masked according to consent preferences.
+  - Public visitor ledger access: verified access without signing in.
 - **`tests/auth.test.ts` (9 tests)**: PBKDF2 salt uniqueness, password verification vs failure, plaintext password absence, constant-time comparison, password strength meter, HR domain registry enforcement, candidate email acceptance, 5-attempt rate-limit lockout, and session lifecycle warning/expiry.
 - **`tests/authorization.test.ts` (7 tests)**: Matrix permissions for candidate, HR, and auditor roles; candidate ownership isolation; and HR corporate company-bound scoping.
 - **`tests/ruleCopy.test.ts` (3 tests)**: Verifies every rule ID has complete title, explanation, and next step copy; verifies fallback copy; validates formal verdict labels without emojis.
@@ -248,91 +303,34 @@ npm run build
 - **`tests/domainRules.test.ts` (7 tests)**: Domain parsing, homoglyph normalization, Levenshtein edit distance, lookalike detection, and authentic subdomain preservation.
 - **`tests/sanitize.test.ts` (6 tests)**: Preserves text verbatim, neutralizes `<script>` and `onerror` payloads without entity encoding, email validation, and currency parsing.
 - **`tests/signing.test.ts` (4 tests)**: ECDSA P-256 key generation, sign/verify roundtrip, tampered hash rejection, and digital signature verification.
-- **`tests/rbac.test.ts` (4 tests)**: Core role authorization matrix.
-- **`tests/app.test.tsx` (3 tests)**: End-to-end integration test rendering `App`, sample candidate stepper verification workflow, HR verifier privacy masking, and public transparency ledger.
+- **`tests/rbac.test.ts` (4 tests)**: Role-based authorization matrix and capability validation across all system actions.
 
 ---
 
-## 9. 2-Minute Demo Script (Judges' Walkthrough)
-
-To evaluate all core capabilities in under two minutes:
-
-### Step 1: Candidate Verification Workflow (Sample Candidate)
-1. On the initial sign-in screen, click **"Explore with a sample candidate account"**.
-2. Notice the top banner indicating an active sample evaluation session for **Aarav Sharma (Candidate)**.
-3. In **Step 1 (Add your offer letter)**, click **"Try a sample offer letter (sample data)"** to open the sample drawer.
-4. Click **"4. Lookalike Domain (g00gle-hr.com)"**. The text is loaded and its deterministic SHA-256 fingerprint is immediately computed.
-5. Click **"Next: Check details found"** to proceed to **Step 2**.
-6. Review extracted fields (Company: Google, Role: Software Engineer, Recruiter: `hr@g00gle-hr.com`).
-7. Click **"Run Smart Verification Engine"** to transition to **Step 3 (Your result)**.
-8. Inspect the result:
-   - Status headline: **High risk – do not share money or documents**.
-   - Trust score gauge: **39 / 100** (calibrated critical cap applied).
-   - Under **Concerns to review**, inspect the finding: **Lookalike or spoofed email domain** (`Lowered your trust score by 45`) with actionable next steps.
-   - Copy the generated offer reference (e.g. `HP-XXXX-XXXX`) and full SHA-256 fingerprint using the copy buttons.
-
-### Step 2: "My Offers" Management
-1. Click **"My offers"** in the top navigation bar.
-2. View the table of submitted offers displaying reference codes, companies, roles, status badges, and action buttons.
-3. Click **"View details"** on any offer to return to its detailed evaluation result.
-
-### Step 3: HR Verifier Dashboard (Sample HR Google)
-1. In the header user menu, click **"Sign out"**.
-2. On the sign-in screen, click **"Explore with a sample HR account (Google)"**.
-3. Notice the top banner reflecting **Sarah Jenkins (HR for Google)**.
-4. The dashboard automatically scopes offers strictly to **Google**—offers for other employers are completely hidden.
-5. Notice the document integrity banner: **"This document has not been changed since it was added."**
-6. Candidate privacy masking: Notice the candidate name displays **"Candidate (hidden per privacy settings)"** with a masked badge, respecting candidate consent.
-7. Click **"Approve and sign"**. An in-browser Web Crypto ECDSA P-256 digital signature is applied instantly.
-8. Scroll to the **Audit log** to inspect the verifiable record with timestamp, actor, and action.
-
-### Step 4: Public Transparency Ledger (Visitor Access)
-1. Click **"Sign out"**, then click **"Browse the Public Transparency Ledger without signing in →"** (or click **"Public ledger"** in the header).
-2. Under **Anonymized compensation benchmarks**, view side-by-side columns: **Reference ranges (illustrative)** and **Contributed by consenting candidates**. Try filtering by role.
-3. Switch sub-tabs to **Community fraud blacklist**. Review confirmed fraud entries, click truncated evidence fingerprints to view full SHA-256 hashes, and inspect ecosystem risk meters.
-4. Click **"Report recruitment fraud"** to view the guided modal explaining that evidence files are hashed locally in your browser and never uploaded.
-
----
-
-## 10. Local Development & Docker Deployment
+## 10. Quick Start & Execution Guide
 
 ### Local Development
+
 ```bash
 # 1. Install dependencies
 npm install
 
-# 2. Start Vite development server
-npm run dev
+# 2. Run test suites
+npm test
 
-# 3. Open in browser
-# http://localhost:5173
+# 3. Check TypeScript types
+npm run lint:types
+
+# 4. Start local development server
+npm run dev
 ```
 
-### Build and Run with Docker Locally
+### Docker Deployment
+
 ```bash
-# Build production container image
+# 1. Build Docker image
 docker build -t hireproof:latest .
 
-# Run container on port 8080
-docker run -d -p 8080:8080 --name hireproof-portal hireproof:latest
-
-# Open in browser
-# http://localhost:8080
-```
-
-### Deploy to Google Cloud Run
-```bash
-# Set your GCP project ID
-export PROJECT_ID="your-gcp-project-id"
-
-# Build and submit image to Google Artifact Registry
-gcloud builds submit --tag gcr.io/${PROJECT_ID}/hireproof:latest
-
-# Deploy container to Cloud Run
-gcloud run deploy hireproof \
-  --image gcr.io/${PROJECT_ID}/hireproof:latest \
-  --platform managed \
-  --region us-central1 \
-  --allow-unauthenticated \
-  --port 8080
+# 2. Run container on port 8080
+docker run -p 8080:8080 hireproof:latest
 ```

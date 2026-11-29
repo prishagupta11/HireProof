@@ -1,9 +1,11 @@
 /**
  * @file src/components/CandidatePortal.tsx
- * Three-step candidate verification workflow for HireProof:
- * Step 1: Add your offer letter (paste or upload, local-only processing).
- * Step 2: Check the details we found (editable extracted metadata).
- * Step 3: Your result (plain-language summary, trust gauge, concerns/looks fine, checklist, sharing).
+ * Calm, single-purpose check screen for HireProof.
+ * Implements progressive disclosure:
+ *  - State 1: ONLY heading, privacy note, textarea, file upload, and quiet "Use a sample letter" menu.
+ *  - State 2 (upon text/file entry): "Here's what we found. Correct anything that's wrong:" metadata inputs and "Check this offer" button.
+ *  - State 3 (upon verification): Leading single-sentence verdict, score, "What worries us", "What looks fine",
+ *             "What to do next" checklist, HP-XXXX-XXXX reference code with copy, and anonymous proof sharing.
  */
 
 import React, { useState, useId, useCallback, useRef, useEffect } from 'react';
@@ -22,16 +24,7 @@ import { DEFAULT_CONSENT_SETTINGS } from '../core/consent';
 import { generateOfferReference } from '../core/reference';
 import { getRuleCopy, getVerdictDisplay } from '../core/ruleCopy';
 import { DEMO_SCENARIOS, type DemoScenario } from '../data/seed';
-import { TrustBadge } from './TrustBadge';
 import { ConsentPanel } from './ConsentPanel';
-import {
-  ShieldIcon,
-  CheckIcon,
-  AlertTriangleIcon,
-  CopyIcon,
-  ArrowRightIcon,
-  ArrowLeftIcon,
-} from './Icons';
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -48,6 +41,79 @@ interface CandidatePortalProps {
   onClearSelectedOffer?: () => void;
 }
 
+/**
+ * Derives a single, plain, authoritative summary sentence for the verdict.
+ */
+function getLeadingVerdictSentence(result: VerificationResult, metadata: OfferMetadata): string {
+  if (result.verdict === 'Duplicate') {
+    return 'This offer is an exact duplicate of one already registered.';
+  }
+
+  const findings = result.findings;
+
+  // 1. Lookalike domain check
+  const hasLookalike = findings.some((f) => f.ruleId === 'DOMAIN_LOOKALIKE');
+  if (hasLookalike) {
+    const domain = metadata.company
+      ? `${metadata.company.toLowerCase().replace(/[^a-z0-9]/g, '')}.com`
+      : 'google.com';
+    return `Be careful: the sender's email domain imitates ${domain}.`;
+  }
+
+  // 2. Blacklist / Verified Fraud
+  const hasBlacklist = findings.some((f) => f.ruleId === 'BLACKLIST_VERIFIED_FRAUD');
+  if (hasBlacklist) {
+    return 'Be careful: this recruiter or organization is on our confirmed scam list.';
+  }
+
+  // 3. Upfront fee / Advance fee warning
+  const hasFee = findings.some(
+    (f) =>
+      (f.ruleId === 'SEVERITY_CAP' && f.message.toLowerCase().includes('fee')) ||
+      f.message.toLowerCase().includes('deposit')
+  );
+  if (hasFee) {
+    return 'Be careful: this offer demands upfront payment, which legitimate employers never do.';
+  }
+
+  // 4. Missing contractual clauses
+  const hasMissingClauses = findings.some((f) => f.ruleId === 'MISSING_CONTRACT_CLAUSES');
+  if (hasMissingClauses) {
+    return 'This offer is missing three standard legal clauses.';
+  }
+
+  // 5. Free webmail address
+  const hasFreemail = findings.some((f) => f.ruleId === 'DOMAIN_FREE_MAIL');
+  if (hasFreemail) {
+    return "Be careful: the recruiter used a personal email address instead of the company's verified domain.";
+  }
+
+  // 6. Domain mismatch
+  const hasMismatch = findings.some((f) => f.ruleId === 'DOMAIN_MISMATCH');
+  if (hasMismatch) {
+    return "Be careful: the recruiter's email domain does not match the company named in the offer.";
+  }
+
+  // 7. Salary compensation outlier
+  const hasOutlier = findings.some((f) => f.ruleId.startsWith('COMPENSATION_OUTLIER'));
+  if (hasOutlier) {
+    return 'The compensation offered is significantly outside normal industry benchmarks for this role.';
+  }
+
+  // 8. General High Risk fallback
+  if (result.verdict === 'High Risk') {
+    return 'This offer shows critical risk signals and appears to be fraudulent.';
+  }
+
+  // 9. General Caution fallback
+  if (result.verdict === 'Caution') {
+    return 'This offer contains non-standard terms that require caution before signing.';
+  }
+
+  // 10. Default genuine
+  return 'This offer looks genuine.';
+}
+
 export const CandidatePortal: React.FC<CandidatePortalProps> = ({
   existingOffers,
   officialDomains,
@@ -60,11 +126,10 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
   selectedOfferToView = null,
   onClearSelectedOffer,
 }) => {
-  // Stepper state: 1: Add letter, 2: Check details, 3: Result
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-
   // Stable draft ID and human-friendly reference
-  const [draftId, setDraftId] = useState<string>(() => `draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+  const [draftId, setDraftId] = useState<string>(
+    () => `draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+  );
   const [offerReference, setOfferReference] = useState<string>(() => generateOfferReference());
 
   const [candidateName, setCandidateName] = useState<string>('Candidate');
@@ -76,7 +141,12 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
   const [fileError, setFileError] = useState<string>('');
   const [lengthWarning, setLengthWarning] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
-  const [isSampleSectionOpen, setIsSampleSectionOpen] = useState<boolean>(isSampleUser);
+
+  // Sample letters dropdown/menu toggle
+  const [isSampleMenuOpen, setIsSampleMenuOpen] = useState<boolean>(isSampleUser);
+
+  // Drag-and-drop state
+  const [isDragging, setIsDragging] = useState<boolean>(false);
 
   // Copy buttons feedback
   const [copiedRef, setCopiedRef] = useState<boolean>(false);
@@ -99,6 +169,9 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
   const [currentOffer, setCurrentOffer] = useState<OfferItem | null>(null);
   const [verificationResult, setVerificationResult] = useState<VerificationResult | null>(null);
 
+  // State mode: if verified offer exists, display results (State 3)
+  const [isVerified, setIsVerified] = useState<boolean>(false);
+
   const hashInputId = useId();
 
   // If a specific offer was requested to be viewed (e.g. from My Offers)
@@ -113,7 +186,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
       setRole(selectedOfferToView.metadata.role || '');
       setCandidateName(selectedOfferToView.candidateName);
       setOfferHash(selectedOfferToView.offerHash);
-      setStep(3);
+      setIsVerified(true);
     }
   }, [selectedOfferToView]);
 
@@ -130,6 +203,19 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
       setOfferHash(hash);
     }
   }, []);
+
+  // Update extracted metadata from text
+  const updateExtractedDetails = (text: string) => {
+    const extracted = extractMetadata(text);
+    setCompany(extracted.company || '');
+    setRole(extracted.role || '');
+    setBaseCtcLpa(extracted.baseCtcLpa !== null ? String(extracted.baseCtcLpa) : '');
+    setBonusLpa(extracted.bonusLpa !== null ? String(extracted.bonusLpa) : '');
+    setRecruiterEmail(extracted.recruiterEmail || '');
+    setIssueDate(extracted.issueDate || '');
+    setJoiningDate(extracted.joiningDate || '');
+    setConfidenceMap(extracted.confidence || {});
+  };
 
   // Handle typing raw text
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -148,39 +234,26 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
     setFileType('text');
     setPdfNote('');
     setFileError('');
+    setIsVerified(false);
 
     computeAndSetHash(safeText);
-
-    // Live metadata extraction
-    const extracted = extractMetadata(safeText);
-    setCompany(extracted.company || '');
-    setRole(extracted.role || '');
-    setBaseCtcLpa(extracted.baseCtcLpa !== null ? String(extracted.baseCtcLpa) : '');
-    setBonusLpa(extracted.bonusLpa !== null ? String(extracted.bonusLpa) : '');
-    setRecruiterEmail(extracted.recruiterEmail || '');
-    setIssueDate(extracted.issueDate || '');
-    setJoiningDate(extracted.joiningDate || '');
-    setConfidenceMap(extracted.confidence || {});
+    updateExtractedDetails(safeText);
   };
 
-  // Handle file uploads
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  // Process uploaded file
+  const processFile = (file: File) => {
     setFileError('');
     setLengthWarning('');
+    setIsVerified(false);
 
     const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
     if (extension !== '.txt' && extension !== '.pdf') {
       setFileError('Please select a .txt or .pdf file.');
-      e.target.value = '';
       return;
     }
 
     if (file.size > MAX_FILE_SIZE_BYTES) {
       setFileError('The file exceeds the maximum size limit of 5 MB.');
-      e.target.value = '';
       return;
     }
 
@@ -200,7 +273,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
             }
           }
           setPdfNote(
-            'PDF files are hashed directly as raw bytes. Please review and confirm the extracted details below.'
+            'PDF files are hashed directly as raw bytes. Please confirm the extracted details below.'
           );
         } catch {
           setFileError('Could not read the PDF file. Please try pasting the text instead.');
@@ -224,22 +297,40 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
           setPdfNote('');
 
           await computeAndSetHash(safeText);
-
-          const extracted = extractMetadata(safeText);
-          setCompany(extracted.company || '');
-          setRole(extracted.role || '');
-          setBaseCtcLpa(extracted.baseCtcLpa !== null ? String(extracted.baseCtcLpa) : '');
-          setBonusLpa(extracted.bonusLpa !== null ? String(extracted.bonusLpa) : '');
-          setRecruiterEmail(extracted.recruiterEmail || '');
-          setIssueDate(extracted.issueDate || '');
-          setJoiningDate(extracted.joiningDate || '');
-          setConfidenceMap(extracted.confidence || {});
+          updateExtractedDetails(safeText);
         } catch {
           setFileError('Error processing text file content.');
         }
       };
       reader.onerror = () => setFileError('Error reading file.');
       reader.readAsText(file);
+    }
+  };
+
+  // Handle standard file picker input
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    processFile(file);
+  };
+
+  // Drag and drop handlers
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      processFile(file);
     }
   };
 
@@ -255,23 +346,16 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
       setFileError('');
       setLengthWarning('');
       setRawText(scenario.rawText);
+      setIsVerified(false);
+      setIsSampleMenuOpen(false);
 
       await computeAndSetHash(scenario.rawText);
-
-      const extracted = extractMetadata(scenario.rawText);
-      setCompany(extracted.company || '');
-      setRole(extracted.role || '');
-      setBaseCtcLpa(extracted.baseCtcLpa !== null ? String(extracted.baseCtcLpa) : '');
-      setBonusLpa(extracted.bonusLpa !== null ? String(extracted.bonusLpa) : '');
-      setRecruiterEmail(extracted.recruiterEmail || '');
-      setIssueDate(extracted.issueDate || '');
-      setJoiningDate(extracted.joiningDate || '');
-      setConfidenceMap(extracted.confidence || {});
+      updateExtractedDetails(scenario.rawText);
     },
     [computeAndSetHash]
   );
 
-  // Run the verification engine and progress to Step 3
+  // Run the verification engine and transition to State 3
   const handleRunVerification = async () => {
     if (!rawText.trim() && !offerHash) return;
 
@@ -328,7 +412,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
       setCurrentOffer(offerItem);
       setVerificationResult(result);
       onSaveOffer(offerItem);
-      setStep(3);
+      setIsVerified(true);
     } finally {
       setIsProcessing(false);
     }
@@ -350,12 +434,19 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
 
   const handleStartFresh = () => {
     if (onClearSelectedOffer) onClearSelectedOffer();
-    setStep(1);
+    setIsVerified(false);
     setRawText('');
     setFileName('');
     setOfferHash('');
     setCurrentOffer(null);
     setVerificationResult(null);
+    setCompany('');
+    setRole('');
+    setBaseCtcLpa('');
+    setBonusLpa('');
+    setRecruiterEmail('');
+    setIssueDate('');
+    setJoiningDate('');
     setDraftId(`draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
     setOfferReference(generateOfferReference());
   };
@@ -372,481 +463,352 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
     ? getVerdictDisplay(verificationResult.verdict)
     : null;
 
+  // Has input been entered or loaded?
+  const hasInput = Boolean(rawText.trim() || fileName || offerHash);
+
   return (
-    <div className="candidate-portal-wrapper">
-      {/* Three-Step Stepper Navigation */}
-      <nav className="stepper-nav" aria-label="Verification progress">
-        <ol className="stepper-list">
-          <li className={`stepper-item ${step === 1 ? 'active' : step > 1 ? 'completed' : ''}`}>
-            <button
-              type="button"
-              className="stepper-btn"
-              onClick={() => setStep(1)}
-              aria-current={step === 1 ? 'step' : undefined}
-            >
-              <span className="step-number">{step > 1 ? <CheckIcon size={14} /> : '1'}</span>
-              <span className="step-text">
-                <span className="step-label">Step 1</span>
-                <span className="step-title">Add your offer letter</span>
-              </span>
-            </button>
-          </li>
+    <div className="check-screen-container">
+      {/* ============================================================== */}
+      {/* STATE 3: RESULTS (Display when offer has been verified)       */}
+      {/* ============================================================== */}
+      {isVerified && verificationResult && currentOffer ? (
+        <section className="results-view" aria-labelledby="results-lead-heading">
+          {/* Leading single-sentence summary */}
+          <div className="verdict-banner">
+            <h1 id="results-lead-heading" className="verdict-lead-sentence">
+              {getLeadingVerdictSentence(verificationResult, currentOffer.metadata)}
+            </h1>
 
-          <li className={`stepper-item ${step === 2 ? 'active' : step > 2 ? 'completed' : ''}`}>
-            <button
-              type="button"
-              className="stepper-btn"
-              onClick={() => {
-                if (rawText.trim() || offerHash) setStep(2);
+            <div className="verdict-summary-row">
+              <div className="verdict-score-block">
+                <span className="verdict-score-label">Score</span>
+                <span className="verdict-score-value">
+                  {verificationResult.trustScore} <span className="score-denominator">/ 100</span>
+                </span>
+              </div>
+
+              <div
+                className={`verdict-pill-badge ${
+                  verificationResult.verdict === 'High Risk'
+                    ? 'status-badge-red'
+                    : verificationResult.verdict === 'Caution'
+                    ? 'status-badge-amber'
+                    : 'status-badge-green'
+                }`}
+              >
+                {verdictDisplay?.label}
+              </div>
+            </div>
+          </div>
+
+          {/* Reference code and SHA-256 fingerprint identifiers */}
+          <div className="identifiers-strip">
+            <div className="identifier-item">
+              <span className="identifier-label">Reference code</span>
+              <div className="identifier-value-row">
+                <code className="identifier-code">{currentOffer.reference || currentOffer.id}</code>
+                <button
+                  type="button"
+                  className="editorial-copy-btn"
+                  onClick={() => copyToClipboard(currentOffer.reference || currentOffer.id, 'ref')}
+                  aria-label="Copy reference code"
+                >
+                  {copiedRef ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+            </div>
+
+            <div className="identifier-item">
+              <span className="identifier-label">SHA-256 fingerprint</span>
+              <div className="identifier-value-row">
+                <code className="identifier-code identifier-hash">{currentOffer.offerHash}</code>
+                <button
+                  type="button"
+                  className="editorial-copy-btn"
+                  onClick={() => copyToClipboard(currentOffer.offerHash, 'hash')}
+                  aria-label="Copy SHA-256 fingerprint"
+                >
+                  {copiedHash ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Grouped findings: What worries us & What looks fine */}
+          <div className="findings-section">
+            {concerns.length > 0 && (
+              <div className="findings-group">
+                <h2 className="findings-heading worries-heading">
+                  What worries us ({concerns.length})
+                </h2>
+                <ul className="findings-editorial-list">
+                  {concerns.map((f, i) => {
+                    const copy = getRuleCopy(f.ruleId);
+                    return (
+                      <li key={`concern-${i}`} className="finding-row concern-row">
+                        <div className="finding-header-row">
+                          <span className="finding-name">{copy.title}</span>
+                          <span className="finding-penalty">-{f.pointsDeducted} pts</span>
+                        </div>
+                        <p className="finding-explanation">{copy.explanation}</p>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
+            {positiveFindings.length > 0 && (
+              <div className="findings-group">
+                <h2 className="findings-heading fine-heading">
+                  What looks fine ({positiveFindings.length})
+                </h2>
+                <ul className="findings-editorial-list">
+                  {positiveFindings.map((f, i) => {
+                    const copy = getRuleCopy(f.ruleId);
+                    return (
+                      <li key={`fine-${i}`} className="finding-row fine-row">
+                        <div className="finding-header-row">
+                          <span className="finding-name">{copy.title}</span>
+                          <span className="finding-ok">No issues</span>
+                        </div>
+                        <p className="finding-explanation">{copy.explanation}</p>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+          </div>
+
+          {/* Practical checklist: What to do next */}
+          <div className="next-steps-section">
+            <h2 className="next-steps-heading">What to do next</h2>
+            <ul className="next-steps-list">
+              {verificationResult.verdict === 'High Risk' ? (
+                <>
+                  <li>Email the company at their verified domain to confirm if the recruiter actually works there.</li>
+                  <li>Do not pay any application fees, equipment charges, or security deposits.</li>
+                  <li>Do not share government identification documents, passports, or banking numbers.</li>
+                </>
+              ) : verificationResult.verdict === 'Caution' ? (
+                <>
+                  <li>Request a revised letter containing any missing contractual terms or salary annexures.</li>
+                  <li>Ask the recruiter to email you from their official corporate domain rather than personal webmail.</li>
+                  <li>Verify salary expectations and designation against regional industry benchmarks.</li>
+                </>
+              ) : (
+                <>
+                  <li>Review the full legal offer terms and standard clauses before signing.</li>
+                  <li>Confirm notice period and joining date timelines with your current employer.</li>
+                  <li>Share proof with your recruiter without exposing your name if needed.</li>
+                </>
+              )}
+            </ul>
+          </div>
+
+          {/* Privacy & Sharing Settings (Masking & Expiring Links) */}
+          <div className="sharing-section">
+            <ConsentPanel
+              offer={currentOffer}
+              onUpdateConsent={(id, c) => {
+                onUpdateConsent(id, c);
+                setCurrentOffer({ ...currentOffer, consent: c });
               }}
-              disabled={!rawText.trim() && !offerHash}
-              aria-current={step === 2 ? 'step' : undefined}
-            >
-              <span className="step-number">{step > 2 ? <CheckIcon size={14} /> : '2'}</span>
-              <span className="step-text">
-                <span className="step-label">Step 2</span>
-                <span className="step-title">Check the details</span>
-              </span>
-            </button>
-          </li>
+              onCreateLink={onCreateLink}
+            />
+          </div>
 
-          <li className={`stepper-item ${step === 3 ? 'active' : ''}`}>
+          {/* Action links */}
+          <div className="results-actions">
             <button
               type="button"
-              className="stepper-btn"
-              onClick={() => {
-                if (verificationResult) setStep(3);
-              }}
-              disabled={!verificationResult}
-              aria-current={step === 3 ? 'step' : undefined}
+              className="editorial-text-link"
+              onClick={() => setIsVerified(false)}
             >
-              <span className="step-number">3</span>
-              <span className="step-text">
-                <span className="step-label">Step 3</span>
-                <span className="step-title">Your result</span>
-              </span>
+              &larr; Edit details
             </button>
-          </li>
-        </ol>
-      </nav>
-
-      {/* STEP 1: Add your offer letter */}
-      {step === 1 && (
-        <section className="step-card" aria-labelledby="step1-heading">
-          <div className="section-header">
-            <h2 id="step1-heading" className="section-title">Step 1: Add your offer letter</h2>
-            <p className="section-subtext">
-              Paste the text of your offer letter or upload a .txt or .pdf document. Your file stays on this device and only an anonymous fingerprint is kept.
+            <button
+              type="button"
+              className="btn-editorial-primary"
+              onClick={handleStartFresh}
+            >
+              Check another offer
+            </button>
+          </div>
+        </section>
+      ) : (
+        /* ============================================================== */
+        /* STATES 1 & 2: INTAKE & PROGRESSIVE METADATA REVIEW             */
+        /* ============================================================== */
+        <section className="check-intake-view" aria-labelledby="intake-heading">
+          {/* Header & Privacy Note */}
+          <div className="intake-header">
+            <h1 id="intake-heading" className="check-title">
+              Paste your offer letter
+            </h1>
+            <p className="check-privacy-note">
+              Your letter is checked locally in your browser. Raw text is never sent to a server.
             </p>
           </div>
 
-          {/* Privacy Note */}
-          <div className="privacy-callout">
-            <ShieldIcon size={18} />
-            <span>
-              <strong>Local privacy guarantee:</strong> Your document is analyzed in your browser. We never transmit or store your raw document text or recruiter email addresses.
-            </span>
-          </div>
+          {/* Big Textarea & File Intake */}
+          <div
+            className={`intake-box ${isDragging ? 'is-dragging' : ''}`}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+          >
+            <textarea
+              id="offer-text-input"
+              rows={12}
+              value={rawText}
+              onChange={handleTextChange}
+              placeholder="Paste the complete text of your offer letter here..."
+              className="editorial-textarea"
+              aria-label="Offer letter text"
+            />
 
-          <div className="portal-grid">
-            {/* File Intake Column */}
-            <div className="intake-card">
-              <div className="form-group">
-                <label htmlFor="file-upload">Upload an offer file (.txt or .pdf, up to 5 MB)</label>
-                <input
-                  id="file-upload"
-                  type="file"
-                  accept=".txt,.pdf"
-                  onChange={handleFileUpload}
-                  className="file-input"
-                />
-                {fileError && <p className="field-error" role="alert">{fileError}</p>}
-                {fileName && (
-                  <p className="file-success">
-                    <CheckIcon size={14} /> Loaded: <strong>{fileName}</strong>
-                  </p>
-                )}
-                {pdfNote && <p className="field-hint">{pdfNote}</p>}
+            {lengthWarning && <p className="field-warning" role="alert">{lengthWarning}</p>}
+
+            <div className="intake-footer-row">
+              <div className="file-upload-block">
+                <label htmlFor="file-upload" className="file-upload-label">
+                  <span>or drop a PDF/TXT</span>
+                  <input
+                    id="file-upload"
+                    type="file"
+                    accept=".txt,.pdf"
+                    onChange={handleFileUpload}
+                    className="file-hidden-input"
+                  />
+                </label>
+                {fileName && <span className="file-loaded-chip">Loaded: {fileName}</span>}
+                {fileError && <span className="field-error">{fileError}</span>}
+                {pdfNote && <span className="field-hint">{pdfNote}</span>}
               </div>
 
-              <div className="form-group">
-                <div className="label-row">
-                  <label htmlFor="offer-text-input">Or paste your offer letter text</label>
-                  <span className="char-count">
-                    {rawText.length.toLocaleString()} / {MAX_OFFER_TEXT_LENGTH.toLocaleString()} characters
-                  </span>
+              {/* Quiet "Use a sample letter" menu toggle */}
+              <div className="sample-letter-control">
+                <button
+                  type="button"
+                  className="editorial-text-link sample-menu-toggle"
+                  onClick={() => setIsSampleMenuOpen(!isSampleMenuOpen)}
+                  aria-expanded={isSampleMenuOpen}
+                >
+                  {isSampleMenuOpen ? 'Hide sample letters' : 'Use a sample letter'}
+                </button>
+              </div>
+            </div>
+
+            {/* Quiet Sample Letters Menu */}
+            {isSampleMenuOpen && (
+              <div className="sample-menu-dropdown" role="region" aria-label="Sample offer letters">
+                <p className="sample-menu-title">Select a sample case to evaluate:</p>
+                <div className="sample-options-grid">
+                  {DEMO_SCENARIOS.map((scenario) => (
+                    <button
+                      key={scenario.id}
+                      type="button"
+                      className="sample-case-option"
+                      onClick={() => handleLoadDemo(scenario)}
+                    >
+                      <strong className="sample-case-label">{scenario.label}</strong>
+                      <span className="sample-case-desc">{scenario.description}</span>
+                    </button>
+                  ))}
                 </div>
-                <textarea
-                  id="offer-text-input"
-                  rows={14}
-                  value={rawText}
-                  onChange={handleTextChange}
-                  placeholder="Paste the complete text of your offer letter here..."
-                  className="offer-textarea"
-                />
-                {lengthWarning && <p className="field-warning" role="alert">{lengthWarning}</p>}
+              </div>
+            )}
+          </div>
+
+          {/* ============================================================== */}
+          {/* STATE 2: METADATA REVIEW (Revealed ONLY after text is entered) */}
+          {/* ============================================================== */}
+          {hasInput && (
+            <div className="metadata-review-block">
+              <div className="metadata-review-header">
+                <h2 className="metadata-heading">
+                  Here&apos;s what we found. Correct anything that&apos;s wrong:
+                </h2>
+              </div>
+
+              <div className="metadata-inputs-grid">
+                <div className="meta-field-group">
+                  <label htmlFor="meta-company">Company</label>
+                  <input
+                    id="meta-company"
+                    type="text"
+                    value={company}
+                    onChange={(e) => setCompany(e.target.value)}
+                    placeholder="e.g. Google India Pvt Ltd"
+                    className="editorial-input"
+                  />
+                </div>
+
+                <div className="meta-field-group">
+                  <label htmlFor="meta-role">Role</label>
+                  <input
+                    id="meta-role"
+                    type="text"
+                    value={role}
+                    onChange={(e) => setRole(e.target.value)}
+                    placeholder="e.g. Software Engineer"
+                    className="editorial-input"
+                  />
+                </div>
+
+                <div className="meta-field-group">
+                  <label htmlFor="meta-ctc">Salary (LPA)</label>
+                  <input
+                    id="meta-ctc"
+                    type="number"
+                    step="0.1"
+                    value={baseCtcLpa}
+                    onChange={(e) => setBaseCtcLpa(e.target.value)}
+                    placeholder="e.g. 24"
+                    className="editorial-input"
+                  />
+                </div>
+
+                <div className="meta-field-group">
+                  <label htmlFor="meta-email">Sender email</label>
+                  <input
+                    id="meta-email"
+                    type="email"
+                    value={recruiterEmail}
+                    onChange={(e) => setRecruiterEmail(e.target.value)}
+                    placeholder="recruiter@company.com"
+                    className="editorial-input"
+                  />
+                </div>
               </div>
 
               {offerHash && (
-                <div className="hash-banner">
+                <div className="hash-preview-row">
                   <label htmlFor={hashInputId}>Deterministic document fingerprint (SHA-256):</label>
                   <input
                     id={hashInputId}
                     type="text"
                     readOnly
                     value={offerHash}
-                    className="hash-input font-mono"
+                    className="hash-preview-input"
                   />
                 </div>
               )}
-            </div>
 
-            {/* Quick Demo Scenarios Accordion */}
-            <div className="sample-scenarios-sidebar">
-              <button
-                type="button"
-                className="sample-accordion-toggle"
-                onClick={() => setIsSampleSectionOpen(!isSampleSectionOpen)}
-                aria-expanded={isSampleSectionOpen}
-              >
-                <span>Try a sample offer letter (sample data)</span>
-                <span>{isSampleSectionOpen ? '▲' : '▼'}</span>
-              </button>
-
-              {isSampleSectionOpen && (
-                <div className="sample-scenarios-list">
-                  <p className="text-muted text-sm" style={{ marginBottom: '0.75rem' }}>
-                    Select a pre-configured scenario to evaluate the detection engine:
-                  </p>
-                  {DEMO_SCENARIOS.map((scenario) => (
-                    <button
-                      key={scenario.id}
-                      type="button"
-                      className="demo-scenario-card"
-                      onClick={() => handleLoadDemo(scenario)}
-                    >
-                      <div className="demo-card-title">{scenario.label}</div>
-                      <p className="demo-card-desc">{scenario.description}</p>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="step-actions">
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={!rawText.trim() && !offerHash}
-              onClick={() => setStep(2)}
-            >
-              Next: Check details found <ArrowRightIcon size={16} />
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* STEP 2: Check the details we found */}
-      {step === 2 && (
-        <section className="step-card" aria-labelledby="step2-heading">
-          <div className="section-header">
-            <h2 id="step2-heading" className="section-title">Step 2: Check the details we found</h2>
-            <p className="section-subtext">
-              Review the information extracted from your offer letter. You can correct any field before running verification.
-            </p>
-          </div>
-
-          <div className="metadata-form-grid">
-            <div className="form-group">
-              <label htmlFor="meta-company">Company name</label>
-              <input
-                id="meta-company"
-                type="text"
-                value={company}
-                onChange={(e) => setCompany(e.target.value)}
-                placeholder="e.g. Google India Pvt Ltd"
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="meta-role">Designation or job title</label>
-              <input
-                id="meta-role"
-                type="text"
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                placeholder="e.g. Software Engineer"
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="meta-ctc">Base CTC (LPA)</label>
-              <input
-                id="meta-ctc"
-                type="number"
-                step="0.1"
-                value={baseCtcLpa}
-                onChange={(e) => setBaseCtcLpa(e.target.value)}
-                placeholder="e.g. 18.5"
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="meta-bonus">Bonus or performance incentives (LPA)</label>
-              <input
-                id="meta-bonus"
-                type="number"
-                step="0.1"
-                value={bonusLpa}
-                onChange={(e) => setBonusLpa(e.target.value)}
-                placeholder="e.g. 2.5"
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="meta-email">Recruiter email address</label>
-              <input
-                id="meta-email"
-                type="email"
-                value={recruiterEmail}
-                onChange={(e) => setRecruiterEmail(e.target.value)}
-                placeholder="e.g. recruiter@company.com"
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="meta-issue-date">Offer issue date</label>
-              <input
-                id="meta-issue-date"
-                type="text"
-                value={issueDate}
-                onChange={(e) => setIssueDate(e.target.value)}
-                placeholder="DD/MM/YYYY"
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="meta-joining-date">Joining date</label>
-              <input
-                id="meta-joining-date"
-                type="text"
-                value={joiningDate}
-                onChange={(e) => setJoiningDate(e.target.value)}
-                placeholder="DD/MM/YYYY"
-              />
-            </div>
-          </div>
-
-          <div className="step-actions split">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => setStep(1)}
-            >
-              <ArrowLeftIcon size={16} /> Back to document
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={handleRunVerification}
-              disabled={isProcessing}
-            >
-              {isProcessing ? 'Verifying offer...' : 'Run Smart Verification Engine'}
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* STEP 3: Your result */}
-      {step === 3 && verificationResult && currentOffer && (
-        <section className="step-card" aria-labelledby="step3-heading">
-          <div className="results-banner-card">
-            <div className="results-banner-header">
-              <div>
-                <span className="results-kicker">Verification summary</span>
-                <h2 id="step3-heading" className="results-headline">
-                  {verdictDisplay?.label}
-                </h2>
-                <p className="results-summary-text">
-                  {verdictDisplay?.description}
-                </p>
-              </div>
-              <TrustBadge status={verificationResult.verdict} size="large" />
-            </div>
-
-            {/* Reference and Fingerprint Identifiers */}
-            <div className="identifiers-box">
-              <div className="identifier-row">
-                <span className="identifier-label">Offer ID:</span>
-                <span className="identifier-val font-mono font-bold">{currentOffer.reference || currentOffer.id}</span>
+              <div className="metadata-submit-row">
                 <button
                   type="button"
-                  className="copy-btn"
-                  onClick={() => copyToClipboard(currentOffer.reference || currentOffer.id, 'ref')}
-                  aria-label="Copy reference"
+                  className="btn-editorial-primary"
+                  onClick={handleRunVerification}
+                  disabled={isProcessing}
                 >
-                  {copiedRef ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
-                  <span>{copiedRef ? 'Copied' : 'Copy'}</span>
-                </button>
-              </div>
-
-              <div className="identifier-row">
-                <span className="identifier-label">Full SHA-256 Fingerprint:</span>
-                <span className="identifier-val font-mono hash-display">{currentOffer.offerHash}</span>
-                <button
-                  type="button"
-                  className="copy-btn"
-                  onClick={() => copyToClipboard(currentOffer.offerHash, 'hash')}
-                  aria-label="Copy SHA-256 fingerprint"
-                >
-                  {copiedHash ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
-                  <span>{copiedHash ? 'Copied' : 'Copy'}</span>
+                  {isProcessing ? 'Checking offer...' : 'Check this offer'}
                 </button>
               </div>
             </div>
-          </div>
-
-          <div className="results-details-grid">
-            {/* Trust Gauge Visual */}
-            <div className="trust-gauge-card">
-              <h3>Trust score</h3>
-              <div className="gauge-wrapper">
-                <svg
-                  className="gauge-svg"
-                  viewBox="0 0 160 160"
-                  aria-label={`Trust score: ${verificationResult.trustScore} out of 100`}
-                >
-                  <circle className="gauge-bg" cx="80" cy="80" r="70" />
-                  <circle
-                    className={`gauge-progress gauge-${verificationResult.verdict.toLowerCase().replace(/\s+/g, '-')}`}
-                    cx="80"
-                    cy="80"
-                    r="70"
-                    strokeDasharray={440}
-                    strokeDashoffset={440 - (440 * verificationResult.trustScore) / 100}
-                  />
-                  <text x="80" y="75" className="gauge-text-score" textAnchor="middle">
-                    {verificationResult.trustScore}
-                  </text>
-                  <text x="80" y="98" className="gauge-text-sub" textAnchor="middle">
-                    / 100
-                  </text>
-                </svg>
-              </div>
-              <div className="score-summary-band">
-                <span>Assessment: </span>
-                <strong>{verdictDisplay?.label}</strong>
-              </div>
-            </div>
-
-            {/* Structured Findings: Concerns & Looks fine */}
-            <div className="findings-container">
-              {concerns.length > 0 && (
-                <div className="findings-group">
-                  <h3 className="findings-group-title concerns">
-                    <AlertTriangleIcon size={18} />
-                    <span>Concerns to review ({concerns.length})</span>
-                  </h3>
-                  <ul className="findings-list">
-                    {concerns.map((f, i) => {
-                      const copy = getRuleCopy(f.ruleId);
-                      return (
-                        <li key={`concern-${i}`} className="finding-item concern">
-                          <div className="finding-header">
-                            <span className="finding-title">{copy.title}</span>
-                            <span className="finding-impact negative">
-                              Lowered your trust score by {f.pointsDeducted}
-                            </span>
-                          </div>
-                          <p className="finding-explanation">{copy.explanation}</p>
-                          <div className="finding-next-step">
-                            <strong>Recommended next step:</strong> {copy.nextStep}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
-
-              {positiveFindings.length > 0 && (
-                <div className="findings-group">
-                  <h3 className="findings-group-title positive">
-                    <CheckIcon size={18} />
-                    <span>Looks fine ({positiveFindings.length})</span>
-                  </h3>
-                  <ul className="findings-list">
-                    {positiveFindings.map((f, i) => {
-                      const copy = getRuleCopy(f.ruleId);
-                      return (
-                        <li key={`positive-${i}`} className="finding-item positive">
-                          <div className="finding-header">
-                            <span className="finding-title">{copy.title}</span>
-                            <span className="finding-impact neutral">No deduction</span>
-                          </div>
-                          <p className="finding-explanation">{copy.explanation}</p>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Action Checklist */}
-          <div className="checklist-card">
-            <h3>Suggested next steps</h3>
-            <ul className="action-checklist">
-              {verificationResult.verdict === 'High Risk' ? (
-                <>
-                  <li>Do not pay any application fees, equipment charges, or security deposits.</li>
-                  <li>Do not share government identification documents, passports, or banking numbers.</li>
-                  <li>Contact the verified employer directly through their official public website.</li>
-                </>
-              ) : verificationResult.verdict === 'Caution' ? (
-                <>
-                  <li>Ask the recruiter to email you from their official corporate domain.</li>
-                  <li>Request formal written documentation for any missing contractual terms.</li>
-                  <li>Compare the salary package against regional compensation benchmarks below.</li>
-                </>
-              ) : (
-                <>
-                  <li>Review the full legal offer terms before signing.</li>
-                  <li>Confirm notice period and joining date timelines with your current employer.</li>
-                  <li>Use the sharing settings below if you need to share a masked copy with third parties.</li>
-                </>
-              )}
-            </ul>
-          </div>
-
-          {/* Privacy & Sharing Settings */}
-          <ConsentPanel
-            offer={currentOffer}
-            onUpdateConsent={(id, c) => {
-              onUpdateConsent(id, c);
-              setCurrentOffer({ ...currentOffer, consent: c });
-            }}
-            onCreateLink={onCreateLink}
-          />
-
-          <div className="step-actions split" style={{ marginTop: '2rem' }}>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => setStep(2)}
-            >
-              <ArrowLeftIcon size={16} /> Edit details
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={handleStartFresh}
-            >
-              Verify another offer
-            </button>
-          </div>
+          )}
         </section>
       )}
     </div>

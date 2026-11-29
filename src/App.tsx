@@ -1,14 +1,15 @@
 /**
  * @file src/App.tsx
  * Root component for HireProof – A Transparent and Verified Recruitment Offer Portal.
- * Coordinates simulated authentication, session management, candidate portal,
- * HR verifier dashboard, public transparency ledger, and accessible modal views.
+ * Coordinates editorial landing page, calm check screen, simulated authentication,
+ * candidate saved offers, HR verifier dashboard, public transparency ledger, and modals.
  */
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useStore } from './store/useStore';
 import { useAuth } from './store/useAuth';
-import { HeaderNav } from './components/HeaderNav';
+import { HeaderNav, type AppView } from './components/HeaderNav';
+import { LandingPage } from './components/LandingPage';
 import { AuthView } from './components/AuthView';
 import { CandidatePortal } from './components/CandidatePortal';
 import { CandidateMyOffers } from './components/CandidateMyOffers';
@@ -19,8 +20,37 @@ import { TrustBadge } from './components/TrustBadge';
 import type { SharedOfferView, OfferItem } from './types';
 import './styles.css';
 
-type ActiveView = 'candidate' | 'candidate_my_offers' | 'hr' | 'auditor' | 'auth';
 type FooterModalType = 'none' | 'scoring' | 'privacy' | 'assumptions';
+
+function getInitialRoute(): AppView {
+  if (typeof window === 'undefined') return 'landing';
+  const path = window.location.pathname.toLowerCase();
+  if (path === '/check') return 'check';
+  if (path === '/reports' || path === '/ledger') return 'auditor';
+  if (path === '/sign-in' || path === '/login') return 'auth';
+  if (path === '/my-offers') return 'candidate_my_offers';
+  if (path === '/hr') return 'hr';
+  return 'landing';
+}
+
+function routeToPath(view: AppView): string {
+  switch (view) {
+    case 'landing':
+      return '/';
+    case 'check':
+      return '/check';
+    case 'auditor':
+      return '/reports';
+    case 'auth':
+      return '/sign-in';
+    case 'candidate_my_offers':
+      return '/my-offers';
+    case 'hr':
+      return '/hr';
+    default:
+      return '/';
+  }
+}
 
 export const App: React.FC = () => {
   const {
@@ -38,12 +68,12 @@ export const App: React.FC = () => {
 
   const auth = useAuth();
 
-  // Navigation view state
-  const [activeView, setActiveView] = useState<ActiveView>(() => {
+  // Navigation view state based on current URL path
+  const [activeView, setActiveView] = useState<AppView>(() => {
     if (typeof window !== 'undefined' && window.location.search.includes('verify_token')) {
       return 'auditor';
     }
-    return auth.session ? (auth.session.user.accountType === 'hr' ? 'hr' : 'candidate') : 'auth';
+    return getInitialRoute();
   });
 
   const [authNotice, setAuthNotice] = useState<string | undefined>(undefined);
@@ -65,29 +95,80 @@ export const App: React.FC = () => {
   const tokenModalRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
-  // Synchronize view when session changes
+  // Listen to browser forward/back buttons
+  useEffect(() => {
+    const handlePopState = () => {
+      setActiveView(getInitialRoute());
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Synchronize view when session state changes (e.g. login/logout)
   useEffect(() => {
     if (auth.session) {
       setAuthNotice(undefined);
       if (activeView === 'auth') {
-        setActiveView(auth.session.user.accountType === 'hr' ? 'hr' : 'candidate');
+        const dest: AppView = auth.session.user.accountType === 'hr' ? 'hr' : 'check';
+        const path = routeToPath(dest);
+        if (typeof window !== 'undefined' && window.location.pathname !== path) {
+          window.history.pushState(null, '', path);
+        }
+        setActiveView(dest);
       }
     } else {
-      if (activeView === 'candidate' || activeView === 'candidate_my_offers' || activeView === 'hr') {
+      if (activeView === 'candidate_my_offers' || activeView === 'hr') {
+        const path = routeToPath('auth');
+        if (typeof window !== 'undefined' && window.location.pathname !== path) {
+          window.history.pushState(null, '', path);
+        }
         setActiveView('auth');
       }
     }
   }, [auth.session]);
 
-  // Handle navigation
+  // Handle programmatic and user navigation
   const handleNavigate = useCallback(
-    (view: ActiveView) => {
+    (view: AppView, anchor?: string) => {
       setAuthNotice(undefined);
-      if ((view === 'candidate' || view === 'candidate_my_offers' || view === 'hr') && !auth.session) {
-        setAuthNotice('Please sign in or use a sample evaluation account to access that area.');
+
+      // Protected route checks
+      if (view === 'candidate_my_offers' && !auth.session) {
+        setAuthNotice('Please sign in to view your saved offers.');
+        const path = routeToPath('auth');
+        if (typeof window !== 'undefined' && window.location.pathname !== path) {
+          window.history.pushState(null, '', path);
+        }
         setActiveView('auth');
         return;
       }
+
+      if (view === 'hr' && (!auth.session || auth.session.user.accountType !== 'hr')) {
+        setAuthNotice('Please sign in with your verified corporate HR account to access this area.');
+        const path = routeToPath('auth');
+        if (typeof window !== 'undefined' && window.location.pathname !== path) {
+          window.history.pushState(null, '', path);
+        }
+        setActiveView('auth');
+        return;
+      }
+
+      const path = routeToPath(view);
+      if (typeof window !== 'undefined') {
+        const fullPath = anchor ? `${path}#${anchor}` : path;
+        if (window.location.pathname !== path || (anchor && window.location.hash !== `#${anchor}`)) {
+          window.history.pushState(null, '', fullPath);
+        }
+        if (anchor) {
+          setTimeout(() => {
+            const el = document.getElementById(anchor);
+            if (el) {
+              el.scrollIntoView({ behavior: 'smooth' });
+            }
+          }, 50);
+        }
+      }
+
       setActiveView(view);
     },
     [auth.session]
@@ -147,7 +228,6 @@ export const App: React.FC = () => {
         handleCloseTokenModal();
         return;
       }
-
       if (e.key === 'Tab' && tokenModalRef.current) {
         const focusableElements = tokenModalRef.current.querySelectorAll<HTMLElement>(
           'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
@@ -193,8 +273,10 @@ export const App: React.FC = () => {
   const candidateOffers = React.useMemo(() => {
     if (!auth.session) return [];
     const userId = auth.session.user.id;
-    // Show offers created by this user or, for sample candidate, include sample offers
-    return state.offers.filter((o: OfferItem) => o.ownerId === userId || (auth.session?.isSample && o.ownerId === 'user-sample-candidate'));
+    return state.offers.filter(
+      (o: OfferItem) =>
+        o.ownerId === userId || (auth.session?.isSample && o.ownerId === 'user-sample-candidate')
+    );
   }, [state.offers, auth.session]);
 
   const authUserContext = React.useMemo(() => {
@@ -206,10 +288,12 @@ export const App: React.FC = () => {
     };
   }, [auth.session]);
 
-  // Compute effective view based on authentication status and user account type
-  const effectiveView: ActiveView = !auth.session
-    ? (activeView === 'auditor' ? 'auditor' : 'auth')
-    : (activeView === 'auth' ? (auth.session.user.accountType === 'hr' ? 'hr' : 'candidate') : activeView);
+  // Compute effective view based on authentication constraints
+  const effectiveView: AppView = (() => {
+    if (activeView === 'candidate_my_offers' && !auth.session) return 'auth';
+    if (activeView === 'hr' && (!auth.session || auth.session.user.accountType !== 'hr')) return 'auth';
+    return activeView;
+  })();
 
   return (
     <div className="hireproof-app">
@@ -225,7 +309,7 @@ export const App: React.FC = () => {
         onNavigate={handleNavigate}
         onSignOut={() => {
           auth.signOut();
-          setActiveView('auth');
+          handleNavigate('landing');
         }}
         isSessionExpiringSoon={auth.isSessionExpiringSoon}
         onExtendSession={auth.extendSession}
@@ -233,29 +317,23 @@ export const App: React.FC = () => {
 
       {/* Main Landmark */}
       <main id="main" className="main-content">
-        {/* Unauthenticated View */}
-        {effectiveView === 'auth' && (
-          <AuthView
-            onSignIn={async (email, password) => {
-              const res = await auth.signIn(email, password);
-              if (res.success) {
-                // View will switch automatically
-              }
-              return res;
-            }}
-            onSignUp={auth.signUp}
-            onSignInAsSample={(accountType) => {
-              auth.signInAsSample(accountType);
-              setActiveView(accountType === 'hr' ? 'hr' : 'candidate');
-            }}
-            onContinueAsVisitor={() => setActiveView('auditor')}
-            lockoutSeconds={auth.lockoutSeconds}
-            noticeMessage={authNotice}
+        {/* Landing Page (Route "/") */}
+        {effectiveView === 'landing' && (
+          <LandingPage
+            onCheckOffer={() => handleNavigate('check')}
+            onSignIn={() => handleNavigate('auth')}
+            onGoToHR={() => handleNavigate('hr')}
+            onGoToScams={() => handleNavigate('auditor')}
+            onOpenScoringModal={() => setFooterModal('scoring')}
+            onOpenPrivacyModal={() => setFooterModal('privacy')}
+            onOpenLimitsModal={() => setFooterModal('assumptions')}
+            blacklistEntries={state.blacklistEntries}
+            fraudReports={state.fraudReports}
           />
         )}
 
-        {/* Candidate Offer Verification Stepper */}
-        {effectiveView === 'candidate' && (
+        {/* Check Screen (Route "/check") */}
+        {effectiveView === 'check' && (
           <CandidatePortal
             existingOffers={state.offers}
             officialDomains={state.officialDomains}
@@ -270,23 +348,44 @@ export const App: React.FC = () => {
           />
         )}
 
-        {/* Candidate "My Offers" Table */}
+        {/* Unauthenticated Sign-in / Sign-up View (Route "/sign-in") */}
+        {effectiveView === 'auth' && (
+          <AuthView
+            onSignIn={async (email, password) => {
+              const res = await auth.signIn(email, password);
+              if (res.success) {
+                // View will synchronize via session useEffect
+              }
+              return res;
+            }}
+            onSignUp={auth.signUp}
+            onSignInAsSample={(accountType) => {
+              auth.signInAsSample(accountType);
+              handleNavigate(accountType === 'hr' ? 'hr' : 'check');
+            }}
+            onContinueAsVisitor={() => handleNavigate('auditor')}
+            lockoutSeconds={auth.lockoutSeconds}
+            noticeMessage={authNotice}
+          />
+        )}
+
+        {/* Candidate "My Offers" Table (Route "/my-offers") */}
         {effectiveView === 'candidate_my_offers' && (
           <CandidateMyOffers
             offers={candidateOffers}
             onViewOffer={(offer) => {
               setSelectedOfferToInspect(offer);
-              setActiveView('candidate');
+              handleNavigate('check');
             }}
             onDeleteOffer={(offerId) => deleteOffer(offerId, authUserContext)}
             onStartNewVerification={() => {
               setSelectedOfferToInspect(null);
-              setActiveView('candidate');
+              handleNavigate('check');
             }}
           />
         )}
 
-        {/* HR Verifier Dashboard */}
+        {/* HR Verifier Dashboard (Route "/hr") */}
         {effectiveView === 'hr' && (
           <HrVerifier
             offers={state.offers}
@@ -298,7 +397,7 @@ export const App: React.FC = () => {
           />
         )}
 
-        {/* Public Transparency Ledger (Auditor Access) */}
+        {/* Public Transparency Ledger (Route "/reports") */}
         {effectiveView === 'auditor' && (
           <PublicLedger
             offers={state.offers}
@@ -385,7 +484,7 @@ export const App: React.FC = () => {
             )}
 
             <div className="modal-actions">
-              <button type="button" className="btn-primary" onClick={handleCloseTokenModal}>
+              <button type="button" className="btn-editorial-primary" onClick={handleCloseTokenModal}>
                 Close
               </button>
             </div>
@@ -448,7 +547,7 @@ export const App: React.FC = () => {
               </ul>
             </div>
             <div className="modal-actions">
-              <button type="button" className="btn-primary" onClick={() => setFooterModal('none')}>
+              <button type="button" className="btn-editorial-primary" onClick={() => setFooterModal('none')}>
                 Close
               </button>
             </div>
@@ -497,7 +596,7 @@ export const App: React.FC = () => {
               </ul>
             </div>
             <div className="modal-actions">
-              <button type="button" className="btn-primary" onClick={() => setFooterModal('none')}>
+              <button type="button" className="btn-editorial-primary" onClick={() => setFooterModal('none')}>
                 Close
               </button>
             </div>
@@ -505,7 +604,7 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Footer Modal: Architectural Assumptions */}
+      {/* Footer Modal: Architectural Assumptions / Limitations */}
       {footerModal === 'assumptions' && (
         <div className="modal-backdrop" onClick={() => setFooterModal('none')} role="presentation">
           <div
@@ -516,7 +615,7 @@ export const App: React.FC = () => {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="modal-header">
-              <h3 id="assumptions-modal-title">System assumptions</h3>
+              <h3 id="assumptions-modal-title">Limitations &amp; Assumptions</h3>
               <button
                 type="button"
                 className="modal-close-btn"
@@ -532,6 +631,9 @@ export const App: React.FC = () => {
               </p>
               <ul className="info-bullets-list">
                 <li>
+                  <strong>Risk signal, not legal guarantee:</strong> HireProof provides an algorithmic and heuristic trust signal based on public records and cryptographic checks. It is not legal counsel.
+                </li>
+                <li>
                   <strong>Browser persistence:</strong> Application state, user accounts, and audit entries persist via standard browser storage (localStorage and sessionStorage).
                 </li>
                 <li>
@@ -543,7 +645,7 @@ export const App: React.FC = () => {
               </ul>
             </div>
             <div className="modal-actions">
-              <button type="button" className="btn-primary" onClick={() => setFooterModal('none')}>
+              <button type="button" className="btn-editorial-primary" onClick={() => setFooterModal('none')}>
                 Close
               </button>
             </div>
@@ -551,59 +653,60 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Footer Landmark */}
-      <footer className="app-footer">
-        <div className="footer-container">
-          <div className="footer-brand-section">
-            <span className="footer-brand-name">HireProof</span>
-            <span className="footer-tagline">
-              Transparent &amp; Verified Recruitment Offer Portal
-            </span>
+      {/* Quiet App Footer (rendered when not on landing page) */}
+      {effectiveView !== 'landing' && (
+        <footer className="editorial-app-footer">
+          <div className="footer-content-row">
+            <div className="footer-brand-copy">
+              <button
+                type="button"
+                className="footer-wordmark-btn"
+                onClick={() => handleNavigate('landing')}
+              >
+                HireProof
+              </button>
+              <span className="footer-copyright">&copy; {new Date().getFullYear()} HireProof. All rights reserved.</span>
+            </div>
+            <div className="footer-links">
+              <button
+                type="button"
+                className="footer-nav-link"
+                onClick={() => setFooterModal('scoring')}
+              >
+                How scoring works
+              </button>
+              <span className="footer-sep">/</span>
+              <button
+                type="button"
+                className="footer-nav-link"
+                onClick={() => setFooterModal('privacy')}
+              >
+                Privacy
+              </button>
+              <span className="footer-sep">/</span>
+              <button
+                type="button"
+                className="footer-nav-link"
+                onClick={() => setFooterModal('assumptions')}
+              >
+                Limitations
+              </button>
+              <span className="footer-sep">/</span>
+              <button
+                type="button"
+                className="footer-nav-link footer-reset-link"
+                onClick={() => {
+                  resetToSeedData();
+                  window.location.reload();
+                }}
+                title="Reset sample data"
+              >
+                Reset sample data
+              </button>
+            </div>
           </div>
-
-          <div className="footer-links-row">
-            <button
-              type="button"
-              className="footer-link-btn"
-              onClick={() => setFooterModal('scoring')}
-            >
-              How scoring works
-            </button>
-            <span className="footer-dot">•</span>
-            <button
-              type="button"
-              className="footer-link-btn"
-              onClick={() => setFooterModal('privacy')}
-            >
-              Privacy architecture
-            </button>
-            <span className="footer-dot">•</span>
-            <button
-              type="button"
-              className="footer-link-btn"
-              onClick={() => setFooterModal('assumptions')}
-            >
-              Assumptions
-            </button>
-            <span className="footer-dot">•</span>
-            <button
-              type="button"
-              className="footer-link-btn footer-reset-btn"
-              onClick={() => {
-                resetToSeedData();
-                window.location.reload();
-              }}
-              title="Reset all browser storage back to initial demonstration state"
-            >
-              Reset sample data
-            </button>
-          </div>
-
-          <div className="footer-security-note">
-            <span>Client-side verification engine • W3C Web Crypto (ECDSA P-256 &amp; SHA-256)</span>
-          </div>
-        </div>
-      </footer>
+        </footer>
+      )}
     </div>
   );
 };

@@ -1,18 +1,20 @@
 /**
  * @file src/components/HeaderNav.tsx
- * Formal top navigation bar for HireProof.
- * Displays brand identity, contextual navigation links, user menu,
- * sample evaluation session notice, and idle session expiration alert.
+ * Editorial header for HireProof.
+ * Displays text wordmark "HireProof" (no logo emoji, no shield icon),
+ * links: How it works, Scam reports, Check an offer, and Sign in (or user menu if signed in).
+ * Active page is subtly underlined.
  */
 
 import React from 'react';
 import type { AuthSession } from '../types';
-import { ShieldIcon, UserIcon, BuildingIcon, ClockIcon } from './Icons';
+
+export type AppView = 'landing' | 'check' | 'candidate_my_offers' | 'hr' | 'auditor' | 'auth';
 
 interface HeaderNavProps {
   session: AuthSession | null;
-  activeView: 'candidate' | 'candidate_my_offers' | 'hr' | 'auditor' | 'auth';
-  onNavigate: (view: 'candidate' | 'candidate_my_offers' | 'hr' | 'auditor' | 'auth') => void;
+  activeView: AppView;
+  onNavigate: (view: AppView, anchor?: string) => void;
   onSignOut: () => void;
   isSessionExpiringSoon: boolean;
   onExtendSession: () => void;
@@ -28,17 +30,20 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
 }) => {
   const user = session?.user;
 
+  const handleHowItWorksClick = () => {
+    onNavigate('landing', 'how-it-works');
+  };
+
   return (
     <header className="app-header">
       {/* Idle Session Warning Banner */}
       {isSessionExpiringSoon && (
         <div className="session-warning-bar" role="alert" aria-live="assertive">
           <div className="session-warning-content">
-            <ClockIcon size={16} />
             <span>Your session is about to expire due to inactivity.</span>
             <button
               type="button"
-              className="btn-primary btn-xs"
+              className="btn-editorial-sm btn-editorial-outline"
               onClick={onExtendSession}
             >
               Stay signed in
@@ -60,89 +65,90 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
       )}
 
       <div className="header-container">
-        {/* Brand */}
-        <div className="brand-wrapper" onClick={() => onNavigate(user ? (user.accountType === 'hr' ? 'hr' : 'candidate') : 'auditor')} style={{ cursor: 'pointer' }}>
-          <ShieldIcon size={26} className="brand-icon-svg" />
-          <div>
-            <h1 className="brand-title">HireProof</h1>
-            <p className="brand-tagline">Recruitment &amp; Offer Verification</p>
-          </div>
+        {/* Brand: Plain text wordmark "HireProof" without icons */}
+        <div className="brand-wordmark-wrapper">
+          <button
+            type="button"
+            className="brand-wordmark-btn"
+            onClick={() => onNavigate('landing')}
+          >
+            HireProof
+          </button>
         </div>
 
         {/* Navigation Links */}
         <nav className="header-nav-links" aria-label="Main navigation">
+          <button
+            type="button"
+            className="nav-link-editorial"
+            onClick={handleHowItWorksClick}
+          >
+            How it works
+          </button>
+
+          <button
+            type="button"
+            className={`nav-link-editorial ${activeView === 'auditor' ? 'is-active' : ''}`}
+            onClick={() => onNavigate('auditor')}
+          >
+            Scam reports
+          </button>
+
+          <button
+            type="button"
+            className={`nav-link-editorial ${activeView === 'check' ? 'is-active' : ''}`}
+            onClick={() => onNavigate('check')}
+          >
+            Check an offer
+          </button>
+
           {user?.accountType === 'candidate' && (
-            <>
-              <button
-                type="button"
-                className={`nav-link-btn ${activeView === 'candidate' ? 'active' : ''}`}
-                onClick={() => onNavigate('candidate')}
-              >
-                Verify an offer
-              </button>
-              <button
-                type="button"
-                className={`nav-link-btn ${activeView === 'candidate_my_offers' ? 'active' : ''}`}
-                onClick={() => onNavigate('candidate_my_offers')}
-              >
-                My offers
-              </button>
-            </>
+            <button
+              type="button"
+              className={`nav-link-editorial ${activeView === 'candidate_my_offers' ? 'is-active' : ''}`}
+              onClick={() => onNavigate('candidate_my_offers')}
+            >
+              My offers
+            </button>
           )}
 
           {user?.accountType === 'hr' && (
             <button
               type="button"
-              className={`nav-link-btn ${activeView === 'hr' ? 'active' : ''}`}
+              className={`nav-link-editorial ${activeView === 'hr' ? 'is-active' : ''}`}
               onClick={() => onNavigate('hr')}
             >
-              {user.company ? `${user.company} Verification` : 'Company verification'}
+              {user.company ? `${user.company} HR` : 'HR portal'}
             </button>
           )}
 
-          <button
-            type="button"
-            className={`nav-link-btn ${activeView === 'auditor' ? 'active' : ''}`}
-            onClick={() => onNavigate('auditor')}
-          >
-            Public ledger
-          </button>
-        </nav>
-
-        {/* User Account Menu / Sign In Button */}
-        <div className="header-user-actions">
+          {/* User Account / Sign In */}
           {user ? (
-            <div className="user-profile-menu">
-              <div className="user-profile-details">
-                <span className="user-profile-name">
-                  {user.accountType === 'hr' ? <BuildingIcon size={14} /> : <UserIcon size={14} />}
-                  <strong>{user.fullName}</strong>
+            <div className="header-user-menu">
+              <span className="header-user-label">
+                <strong>{user.fullName}</strong>
+                <span className="header-user-role">
+                  {user.accountType === 'hr' ? ` (${user.company || 'HR'})` : ' (Candidate)'}
                 </span>
-                <span className="user-profile-meta">
-                  {user.accountType === 'hr' ? `HR (${user.company || 'Enterprise'})` : 'Candidate'}
-                </span>
-              </div>
+              </span>
               <button
                 type="button"
-                className="btn-secondary btn-sm"
+                className="editorial-signout-btn"
                 onClick={onSignOut}
               >
                 Sign out
               </button>
             </div>
           ) : (
-            <div className="visitor-actions">
-              <span className="visitor-label">Visitor access</span>
-              <button
-                type="button"
-                className="btn-primary btn-sm"
-                onClick={() => onNavigate('auth')}
-              >
-                Sign in
-              </button>
-            </div>
+            <button
+              type="button"
+              className={`nav-link-editorial ${activeView === 'auth' ? 'is-active' : ''}`}
+              onClick={() => onNavigate('auth')}
+            >
+              Sign in
+            </button>
           )}
-        </div>
+        </nav>
       </div>
     </header>
   );
