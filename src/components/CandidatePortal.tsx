@@ -23,7 +23,7 @@ import { runVerification } from '../core/detection';
 import { DEFAULT_CONSENT_SETTINGS } from '../core/consent';
 import { generateOfferReference } from '../core/reference';
 import { getRuleCopy, getVerdictDisplay } from '../core/ruleCopy';
-import { DEMO_SCENARIOS, DEMO_RAW_TEXTS, DEMO_HASHES, type DemoScenario } from '../data/seed';
+import { DEMO_SCENARIOS, type DemoScenario } from '../data/seed';
 import { ConsentPanel } from './ConsentPanel';
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -355,46 +355,6 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
     [computeAndSetHash]
   );
 
-  // 1-Click Fast Judge Evaluation Presets
-  const handleLoadValidSample = useCallback(async () => {
-    const text = cleanOfferText(DEMO_RAW_TEXTS.genuineGoogle);
-    const newDraftId = `draft-${Date.now()}-valid-sample`;
-    setDraftId(newDraftId);
-    setCandidateName('Aarav Sharma');
-    setFileName('Google_Verified_Offer.txt');
-    setFileType('text');
-    setPdfNote('');
-    setFileError('');
-    setLengthWarning('');
-    setRawText(text);
-    setIsVerified(false);
-    setIsSampleMenuOpen(false);
-
-    await computeAndSetHash(text);
-    updateExtractedDetails(text);
-  }, [computeAndSetHash]);
-
-  const handleLoadFakeDuplicateSample = useCallback(async () => {
-    // Populate duplicate baseline offer with lookalike domain / duplicate hash
-    const text = DEMO_RAW_TEXTS.duplicateBaseline;
-    const newDraftId = `draft-${Date.now()}-fake-duplicate-sample`;
-    setDraftId(newDraftId);
-    setCandidateName('Rajesh Nair');
-    setFileName('Google_Cloned_Offer.txt');
-    setFileType('text');
-    setPdfNote('');
-    setFileError('');
-    setLengthWarning('');
-    setRawText(text);
-    setOfferHash(DEMO_HASHES.duplicateBaseline);
-    setIsVerified(false);
-    setIsSampleMenuOpen(false);
-
-    updateExtractedDetails(text);
-    // Explicitly set lookalike/free-mail recruiter to trigger suspicious domain
-    setRecruiterEmail('google.recruiter.hr@gmail.com');
-  }, []);
-
   // Run the verification engine and transition to State 3
   const handleRunVerification = async () => {
     if (!rawText.trim() && !offerHash) return;
@@ -699,33 +659,6 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
           >
-            {/* Quick preset buttons for instant judge evaluation */}
-            <div className="preset-sample-bar" role="group" aria-label="Quick Evaluation Presets">
-              <span className="preset-bar-title">⚡ 1-Click Evaluation Presets:</span>
-              <div className="preset-actions-row">
-                <button
-                  type="button"
-                  className="btn-preset-pill btn-preset-valid"
-                  onClick={handleLoadValidSample}
-                  aria-label="Test Valid Offer Sample"
-                >
-                  <span className="preset-icon">✓</span>
-                  <span>Test Valid Offer Sample</span>
-                  <span className="preset-chip-score">~96% Score</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn-preset-pill btn-preset-fake"
-                  onClick={handleLoadFakeDuplicateSample}
-                  aria-label="Test Fake / Duplicate Offer Sample"
-                >
-                  <span className="preset-icon">⚠</span>
-                  <span>Test Fake / Duplicate Offer Sample</span>
-                  <span className="preset-chip-alert">Duplicate Alert &amp; Flag</span>
-                </button>
-              </div>
-            </div>
-
             <textarea
               id="offer-text-input"
               rows={12}
