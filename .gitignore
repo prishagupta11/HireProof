@@ -21,3 +21,5 @@ coverage/
 *.tgz
 .vite/
 .cache/
+
+.firebase/
