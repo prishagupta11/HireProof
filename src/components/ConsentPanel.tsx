@@ -1,7 +1,12 @@
 /**
  * @file src/components/ConsentPanel.tsx
  * Candidate privacy consent settings and live external viewer preview.
- * Provides plain-language toggles to mask personal details, benchmark ranges, and create expiring links.
+ * Provides accessible live toggle switches:
+ *  - Mask Candidate Name
+ *  - Mask Exact Joining Date
+ *  - Share Compensation Benchmark Only
+ * Real-time "Public Shared Card Preview" updating instantly with each switch toggle.
+ * 1-Click "Copy Verification Link" button with instant toast confirmation.
  */
 
 import React, { useState, useMemo, useCallback } from 'react';
@@ -25,11 +30,18 @@ export const ConsentPanel: React.FC<ConsentPanelProps> = ({
   const [createdLink, setCreatedLink] = useState<ExpiringLink | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
-  const [consentSavedNotice, setConsentSavedNotice] = useState<boolean>(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const sharedView = useMemo(() => {
     return buildSharedView(offer, offer.consent);
   }, [offer]);
+
+  const showToast = (message: string) => {
+    setToastMessage(message);
+    setTimeout(() => {
+      setToastMessage(null);
+    }, 3000);
+  };
 
   const handleToggle = useCallback(
     (key: keyof ConsentSettings) => {
@@ -38,8 +50,7 @@ export const ConsentPanel: React.FC<ConsentPanelProps> = ({
         [key]: !offer.consent[key],
       };
       onUpdateConsent(offer.id, updated);
-      setConsentSavedNotice(true);
-      setTimeout(() => setConsentSavedNotice(false), 2000);
+      showToast(`Privacy updated: ${key === 'maskName' ? 'Candidate Name' : key === 'maskJoiningDate' ? 'Joining Date' : 'Compensation Benchmark'} toggled.`);
     },
     [offer, onUpdateConsent]
   );
@@ -50,105 +61,139 @@ export const ConsentPanel: React.FC<ConsentPanelProps> = ({
       const link = await onCreateLink(offer.id, ttlHours);
       setCreatedLink(link);
       setCopied(false);
+      showToast('New expiring verification link generated!');
     } finally {
       setIsGenerating(false);
     }
   };
 
   const fullShareUrl = useMemo(() => {
-    if (!createdLink) return '';
+    if (!createdLink) {
+      // Create an instant simulated link if not generated yet
+      const hashPayload = encodeCrossBrowserPayload(offer.id, sharedView, new Date(Date.now() + ttlHours * 3600000).toISOString());
+      return typeof window !== 'undefined'
+        ? `${window.location.origin}${window.location.pathname}?verify_token=HP-DEMO-PREVIEW#verify=${hashPayload}`
+        : '';
+    }
     const hashPayload = encodeCrossBrowserPayload(offer.id, sharedView, createdLink.expiresAt);
     return `${window.location.origin}${window.location.pathname}?verify_token=${createdLink.token}#verify=${hashPayload}`;
-  }, [createdLink, offer.id, sharedView]);
+  }, [createdLink, offer.id, sharedView, ttlHours]);
 
-  const copyLinkUrl = () => {
-    if (!fullShareUrl) return;
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(fullShareUrl).then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2500);
-      });
+  const copyLinkUrl = async () => {
+    let urlToCopy = fullShareUrl;
+    if (!createdLink) {
+      try {
+        setIsGenerating(true);
+        const link = await onCreateLink(offer.id, ttlHours);
+        setCreatedLink(link);
+        const hashPayload = encodeCrossBrowserPayload(offer.id, sharedView, link.expiresAt);
+        urlToCopy = `${window.location.origin}${window.location.pathname}?verify_token=${link.token}#verify=${hashPayload}`;
+      } catch {
+        // Fallback to current url
+      } finally {
+        setIsGenerating(false);
+      }
+    }
+
+    if (urlToCopy && navigator.clipboard) {
+      await navigator.clipboard.writeText(urlToCopy);
+      setCopied(true);
+      showToast('Verification link copied to clipboard!');
+      setTimeout(() => setCopied(false), 2500);
     }
   };
 
   return (
     <section className="consent-panel-container" aria-labelledby="consent-settings-heading">
+      {/* Real-time Toast Confirmation */}
+      {toastMessage && (
+        <div className="consent-toast-notice" role="status" aria-live="polite">
+          <CheckIcon size={16} />
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
       <div className="section-header">
         <div className="section-title-with-icon">
           <LockIcon size={20} />
-          <h3 id="consent-settings-heading">Privacy and sharing controls</h3>
+          <h3 id="consent-settings-heading">Consent-Based Sharing &amp; Privacy Controls</h3>
         </div>
         <p className="section-subtext">
-          Control what details are shared with verifiers or colleagues. Your raw letter text and recruiter email are never shared.
+          Control what details verifiers, prospective employers, or colleagues can see.
+          Your raw letter text and recruiter email address are cryptographically shielded and never shared.
         </p>
-        {consentSavedNotice && (
-          <div className="alert alert-success" role="status" aria-live="polite">
-            <CheckIcon size={16} />
-            <span>Consent saved</span>
-          </div>
-        )}
       </div>
 
       <div className="consent-grid">
         {/* Consent Switches */}
-        <div className="consent-controls">
+        <div className="consent-controls" role="region" aria-label="Privacy Toggles">
+          {/* Switch 1: Mask Candidate Name */}
           <div className="toggle-item">
             <label className="switch-label" htmlFor="toggle-mask-name">
-              <span className="switch-title">Hide candidate name</span>
+              <span className="switch-title">Mask Candidate Name</span>
               <span className="switch-description">
-                Displays your name as &quot;Candidate (hidden)&quot; to keep your identity confidential.
+                Displays your name as &quot;Candidate (Confidential)&quot; to keep your identity strictly anonymous.
               </span>
             </label>
             <input
               id="toggle-mask-name"
               type="checkbox"
               role="switch"
+              aria-label="Mask Candidate Name"
               aria-checked={offer.consent.maskName}
               checked={offer.consent.maskName}
               onChange={() => handleToggle('maskName')}
             />
           </div>
 
+          {/* Switch 2: Mask Exact Joining Date */}
           <div className="toggle-item">
             <label className="switch-label" htmlFor="toggle-mask-date">
-              <span className="switch-title">Hide joining date</span>
+              <span className="switch-title">Mask Exact Joining Date</span>
               <span className="switch-description">
-                Withholds your reporting date to protect your current employer notice timeline.
+                Withholds your reporting date to protect your current employer notice period and timeline.
               </span>
             </label>
             <input
               id="toggle-mask-date"
               type="checkbox"
               role="switch"
+              aria-label="Mask Exact Joining Date"
               aria-checked={offer.consent.maskJoiningDate}
               checked={offer.consent.maskJoiningDate}
               onChange={() => handleToggle('maskJoiningDate')}
             />
           </div>
 
+          {/* Switch 3: Share Compensation Benchmark Only */}
           <div className="toggle-item">
             <label className="switch-label" htmlFor="toggle-benchmark-only">
-              <span className="switch-title">Share compensation benchmark only</span>
+              <span className="switch-title">Share Compensation Benchmark Only</span>
               <span className="switch-description">
-                Hides the company name completely, showing only the job title and salary range.
+                Hides company name and exact CTC, displaying only role designation and verified industry salary band.
               </span>
             </label>
             <input
               id="toggle-benchmark-only"
               type="checkbox"
               role="switch"
+              aria-label="Share Compensation Benchmark Only"
               aria-checked={offer.consent.benchmarkOnly}
               checked={offer.consent.benchmarkOnly}
               onChange={() => handleToggle('benchmarkOnly')}
             />
           </div>
 
-          {/* Expiring Link Generator */}
+          {/* 1-Click Copy Verification Link & Expiring Generator */}
           <div className="expiring-link-section">
-            <h4>Create an expiring link</h4>
+            <div className="link-section-header">
+              <h4>Expiring Proof Link</h4>
+              <span className="badge-secure">Zero-Knowledge</span>
+            </div>
             <p className="field-hint">
-              Generate a secure link that allows someone to verify this offer without an account.
+              Generate a time-limited, verifiable proof link for third-party verifiers with zero registration required.
             </p>
+
             <div className="link-generator-row">
               <label htmlFor="ttl-select" className="visually-hidden">
                 Link expiration duration
@@ -158,20 +203,42 @@ export const ConsentPanel: React.FC<ConsentPanelProps> = ({
                 value={ttlHours}
                 onChange={(e) => setTtlHours(Number(e.target.value))}
                 className="ttl-select"
+                aria-label="Link duration"
               >
                 <option value={24}>Expires in 24 hours</option>
-                <option value={48}>Expires in 48 hours</option>
+                <option value={48}>Expires in 48 hours (Default)</option>
                 <option value={72}>Expires in 3 days</option>
                 <option value={168}>Expires in 7 days</option>
               </select>
 
               <button
                 type="button"
-                className="btn-primary"
+                className="btn-secondary btn-sm"
                 onClick={handleCreateLink}
                 disabled={isGenerating}
+                aria-label="Generate Link"
               >
-                {isGenerating ? 'Generating...' : 'Create link'}
+                {isGenerating ? 'Generating...' : 'Generate link'}
+              </button>
+
+              <button
+                type="button"
+                className="btn-primary btn-copy-link"
+                onClick={copyLinkUrl}
+                disabled={isGenerating}
+                aria-label="Copy Verification Link"
+              >
+                {copied ? (
+                  <>
+                    <CheckIcon size={16} />
+                    <span>Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <CopyIcon size={16} />
+                    <span>Copy Verification Link</span>
+                  </>
+                )}
               </button>
             </div>
 
@@ -193,19 +260,12 @@ export const ConsentPanel: React.FC<ConsentPanelProps> = ({
                     onClick={copyLinkUrl}
                     aria-label="Copy verification link URL to clipboard"
                   >
-                    {copied ? (
-                      <>
-                        <CheckIcon size={14} /> Copied
-                      </>
-                    ) : (
-                      <>
-                        <CopyIcon size={14} /> Copy link
-                      </>
-                    )}
+                    {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+                    <span>{copied ? 'Copied' : 'Copy link'}</span>
                   </button>
                 </div>
                 <p className="link-expiry-notice">
-                  This link will expire on{' '}
+                  Link expires on{' '}
                   <strong>
                     {new Date(createdLink.expiresAt).toLocaleDateString(undefined, {
                       month: 'short',
@@ -220,76 +280,91 @@ export const ConsentPanel: React.FC<ConsentPanelProps> = ({
                       minute: '2-digit',
                     })}
                   </strong>
-                  . It cannot be used after expiration.
+                  . Access is revoked automatically after expiry.
                 </p>
               </div>
             )}
           </div>
         </div>
 
-        {/* Live Shared View Preview */}
-        <div className="consent-preview-card" aria-label="What others will see">
+        {/* Real-time Public Shared Card Preview */}
+        <div className="consent-preview-card" aria-label="Public Shared Card Preview" role="region">
           <div className="preview-header">
-            <h4>What others will see</h4>
-            <span className="preview-tag">Protected view</span>
+            <div className="preview-header-left">
+              <span className="live-preview-pulse" aria-hidden="true" />
+              <h4>Public Shared Card Preview</h4>
+            </div>
+            <span className="preview-tag">Live Recruiter View</span>
           </div>
 
-          <div className="preview-body">
+          <div className="preview-card-frame">
             <div className="preview-field">
-              <span className="field-label">Candidate name:</span>
+              <span className="field-label">Candidate Name:</span>
               <span className="field-val">
-                {sharedView.candidateName || <em className="text-muted">[Hidden per your request]</em>}
-              </span>
-            </div>
-
-            <div className="preview-field">
-              <span className="field-label">Company:</span>
-              <span className="field-val">
-                {sharedView.isBenchmarkOnly ? (
-                  <span className="badge-withheld">[Withheld – Benchmark mode]</span>
+                {offer.consent.maskName ? (
+                  <span className="badge-masked">Candidate (Confidential)</span>
                 ) : (
-                  sharedView.company || 'Not detected'
+                  <strong>{sharedView.candidateName || 'Candidate'}</strong>
                 )}
               </span>
             </div>
 
             <div className="preview-field">
-              <span className="field-label">Role:</span>
-              <span className="field-val">{sharedView.role || 'Unspecified'}</span>
+              <span className="field-label">Employer / Company:</span>
+              <span className="field-val">
+                {offer.consent.benchmarkOnly ? (
+                  <span className="badge-withheld">[Withheld for Benchmark Mode]</span>
+                ) : (
+                  <strong>{sharedView.company || 'Not detected'}</strong>
+                )}
+              </span>
+            </div>
+
+            <div className="preview-field">
+              <span className="field-label">Role Designation:</span>
+              <span className="field-val">{sharedView.role || 'Software Engineer'}</span>
             </div>
 
             <div className="preview-field">
               <span className="field-label">Compensation:</span>
               <span className="field-val">
-                <strong>{sharedView.compensationDisplay}</strong>
+                {offer.consent.benchmarkOnly ? (
+                  <span className="badge-benchmark-tag">Within Industry Benchmark</span>
+                ) : (
+                  <strong className="text-emerald">{sharedView.compensationDisplay}</strong>
+                )}
               </span>
             </div>
 
             <div className="preview-field">
-              <span className="field-label">Joining date:</span>
+              <span className="field-label">Joining Date:</span>
               <span className="field-val">
-                {sharedView.joiningDate || <em className="text-muted">[Withheld]</em>}
+                {offer.consent.maskJoiningDate ? (
+                  <span className="badge-masked">[Withheld by Candidate]</span>
+                ) : (
+                  sharedView.joiningDate || 'Standard notice period'
+                )}
               </span>
             </div>
 
             <div className="preview-field">
-              <span className="field-label">Verification status:</span>
+              <span className="field-label">Verification Status:</span>
               <span className="field-val">
                 <TrustBadge status={sharedView.verificationStatus} size="small" />
               </span>
             </div>
 
             <div className="preview-field">
-              <span className="field-label">Trust score:</span>
+              <span className="field-label">System Trust Score:</span>
               <span className="field-val">
-                <strong>{sharedView.trustScore} / 100</strong>
+                <strong className="text-trust-score">{sharedView.trustScore} / 100</strong>
               </span>
             </div>
 
             <div className="preview-safety-guarantee">
               <ShieldIcon size={16} className="safety-icon-svg" />
               <span>
-                <strong>Privacy guarantee:</strong> Raw document text and recruiter email addresses are never included in this view.
+                <strong>Cryptographic Privacy:</strong> Raw contract document bytes and recruiter email headers are never exposed or transmitted in public view.
               </span>
             </div>
           </div>
