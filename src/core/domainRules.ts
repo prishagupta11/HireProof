@@ -9,6 +9,7 @@ import {
   PENALTY_FREE_MAIL,
   PENALTY_LOOKALIKE_DOMAIN,
   PENALTY_DOMAIN_MISMATCH,
+  PENALTY_DOMAIN_UNVERIFIABLE,
   PENALTY_RECRUITER_EMAIL_MISSING,
   PENALTY_RECRUITER_EMAIL_INVALID,
 } from './detection';
@@ -229,6 +230,60 @@ export function isLookalikeDomain(emailDomain: string, officialDomain: string): 
   return false;
 }
 
+const COMPANY_LEGAL_STOPWORDS = new Set([
+  'pvt',
+  'ltd',
+  'limited',
+  'private',
+  'inc',
+  'corp',
+  'corporation',
+  'llc',
+  'llp',
+  'technologies',
+  'solutions',
+  'services',
+  'systems',
+  'india',
+  'global',
+  'group',
+  'the',
+  'and',
+]);
+
+/**
+ * Compares normalized company-name tokens against the sender domain's primary label
+ * to assess whether an unregistered company's domain plausibly relates to its name.
+ */
+export function checkCompanyDomainSimilarity(company: string | null, domain: string): {
+  isSimilar: boolean;
+  domainLabel: string;
+} {
+  const domainLabel = splitDomainLabel(domain).label.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!company || !domainLabel) {
+    return { isSimilar: false, domainLabel };
+  }
+
+  const tokens = company
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !COMPANY_LEGAL_STOPWORDS.has(t));
+
+  if (tokens.length === 0) {
+    return { isSimilar: false, domainLabel };
+  }
+
+  const isSimilar = tokens.some(
+    (token) =>
+      domainLabel.includes(token) ||
+      token.includes(domainLabel) ||
+      (token.length >= 4 && domainLabel.length >= 4 && levenshteinDistance(token, domainLabel) <= 2)
+  );
+
+  return { isSimilar, domainLabel };
+}
+
 /**
  * Evaluates the recruiter's email domain against corporate official registries.
  *
@@ -315,11 +370,18 @@ export function evaluateRecruiterDomain(
     };
   }
 
-  // Company not in registry, but domain is a standard corporate domain
+  // Company not in registry: emit DOMAIN_UNVERIFIABLE (-15) and check company-token similarity
+  const { isSimilar } = checkCompanyDomainSimilarity(company, domain);
+  const similarityDetail = company
+    ? isSimilar
+      ? `Sender domain "@${domain}" shares tokens with "${company}", but this organization is not in the verified registry.`
+      : `Sender domain "@${domain}" does not resemble company name "${company}".`
+    : `Sender domain "@${domain}" belongs to an unregistered organization.`;
+
   return {
-    ruleId: 'DOMAIN_UNVERIFIED_CORPORATE',
-    severity: 'info',
-    pointsDeducted: 0,
-    message: `Domain "@${domain}" appears to be a valid corporate domain (unregistered in demo whitelist).`,
+    ruleId: 'DOMAIN_UNVERIFIABLE',
+    severity: 'warn',
+    pointsDeducted: PENALTY_DOMAIN_UNVERIFIABLE,
+    message: `We could not verify this company's official domain. ${similarityDetail}`,
   };
 }

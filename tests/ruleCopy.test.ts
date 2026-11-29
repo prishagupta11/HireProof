@@ -28,6 +28,14 @@ describe('Rule Copy Mappings (src/core/ruleCopy.ts)', () => {
     'BLACKLIST_UNDER_REVIEW',
     'COMMUNITY_ECOSYSTEM_RISK',
     'SEVERITY_CAP',
+    'FIELD_EDITED',
+    'SCAM_PAYMENT_REQUEST',
+    'SCAM_MESSAGING_ONLY',
+    'SCAM_NO_INTERVIEW',
+    'SCAM_URGENCY',
+    'DOMAIN_UNVERIFIABLE',
+    'NEAR_DUPLICATE',
+    'COMPENSATION_BENCHMARK_UNAVAILABLE',
   ];
 
   it('contains complete copy for every detection rule ID', () => {
@@ -64,7 +72,7 @@ describe('Rule Copy Mappings (src/core/ruleCopy.ts)', () => {
       expect(display.label).not.toMatch(/[🛡️🏢🚩⚠️⚡✓]/);
     }
 
-    expect(getVerdictDisplay('Likely Genuine').label).toBe('Looks genuine');
+    expect(getVerdictDisplay('Likely Genuine').label).toBe('No red flags found');
     expect(getVerdictDisplay('Caution').label).toBe('Proceed with caution');
     expect(getVerdictDisplay('High Risk').label).toBe('High risk – do not share money or documents');
     expect(getVerdictDisplay('Duplicate').label).toBe('Already on file');

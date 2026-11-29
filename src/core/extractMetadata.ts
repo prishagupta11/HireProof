@@ -5,7 +5,7 @@
  */
 
 import type { OfferMetadata } from '../types';
-import { parseMoney, isValidEmail } from './sanitize';
+import { parseMoney, isValidEmail, detectCurrency } from './sanitize';
 
 const CONFIDENCE_HIGH = 0.95;
 const CONFIDENCE_MEDIUM = 0.75;
@@ -23,6 +23,7 @@ export function extractMetadata(text: string): OfferMetadata {
     role: null,
     baseCtcLpa: null,
     bonusLpa: null,
+    currency: null,
     recruiterEmail: null,
     issueDate: null,
     joiningDate: null,
@@ -93,16 +94,20 @@ export function extractMetadata(text: string): OfferMetadata {
     }
   }
 
-  // 4. Base CTC Extraction
+  // 4. Base CTC & Currency Extraction
   const ctcPatterns = [
-    /(?:Cost to Company|CTC|Total CTC|Base Salary|Annual Compensation|Fixed CTC|Annual Fixed Pay)\s*[:\-]?\s*(?:INR|Rs\.?|₹)?\s*([0-9.,]+\s*(?:LPA|lakhs?|lacs?|per annum|\/-\s*per annum)?)/i,
-    /(?:INR|₹)\s*([0-9,]{5,12})\s*(?:per annum|\/-\s*per annum|\/year)?/i,
+    /(?:Cost to Company|CTC|Total CTC|Base Salary|Annual Compensation|Fixed CTC|Annual Fixed Pay)\s*[:\-]?\s*(?:INR|Rs\.?|₹|\$|£|€|USD|GBP|EUR)?\s*([0-9.,]+\s*(?:LPA|lakhs?|lacs?|per annum|\/-\s*per annum)?)/i,
+    /(?:INR|₹|\$|£|€)\s*([0-9,]{4,12})\s*(?:per annum|\/-\s*per annum|\/year)?/i,
     /\b([0-9.]+\s*LPA)\b/i,
   ];
 
   for (const pattern of ctcPatterns) {
     const match = text.match(pattern);
     if (match && match[1]) {
+      const detectedCur = detectCurrency(match[0]);
+      if (detectedCur) {
+        result.currency = detectedCur;
+      }
       const parsed = parseMoney(match[1]);
       if (parsed !== null) {
         result.baseCtcLpa = parsed;
@@ -110,6 +115,10 @@ export function extractMetadata(text: string): OfferMetadata {
         break;
       }
     }
+  }
+
+  if (!result.currency) {
+    result.currency = detectCurrency(text);
   }
 
   // 5. Bonus Extraction

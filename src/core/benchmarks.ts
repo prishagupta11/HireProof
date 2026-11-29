@@ -4,7 +4,7 @@
  * Detects predatory low compensation and unrealistic high offers (>2.5x or <0.4x median).
  */
 
-import type { CompensationBenchmark, Finding } from '../types';
+import type { CompensationBenchmark, CurrencyCode, Finding } from '../types';
 
 export const MAX_COMPENSATION_MULTIPLIER = 2.5;
 export const MIN_COMPENSATION_MULTIPLIER = 0.4;
@@ -59,7 +59,20 @@ export function findBenchmarkRole(role: string | null): CompensationBenchmark | 
  * @param baseCtcLpa - Base compensation in LPA.
  * @returns Finding object with score impact.
  */
-export function evaluateCompensation(role: string | null, baseCtcLpa: number | null): Finding {
+export function evaluateCompensation(
+  role: string | null,
+  baseCtcLpa: number | null,
+  currency?: CurrencyCode | null
+): Finding {
+  if (currency && currency !== 'INR') {
+    return {
+      ruleId: 'COMPENSATION_BENCHMARK_UNAVAILABLE',
+      severity: 'info',
+      pointsDeducted: 0,
+      message: `Salary benchmark unavailable for this currency (${currency}). Benchmarks currently cover INR compensation only.`,
+    };
+  }
+
   if (!role || baseCtcLpa === null || baseCtcLpa <= 0) {
     return {
       ruleId: 'COMPENSATION_UNSPECIFIED',

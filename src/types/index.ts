@@ -64,12 +64,15 @@ export interface VerificationResult {
   findings: Finding[];
 }
 
+export type CurrencyCode = 'INR' | 'USD' | 'GBP' | 'EUR';
+
 export interface OfferMetadata {
   candidateName?: string | null;
   company: string | null;
   role: string | null;
   baseCtcLpa: number | null;
   bonusLpa: number | null;
+  currency?: CurrencyCode | null;
   recruiterEmail: string | null;
   issueDate: string | null;
   joiningDate: string | null;
@@ -169,6 +172,7 @@ export interface OfferItem {
   ownerId?: string;
   candidateName: string;
   offerHash: string;
+  shingleHashes?: string[];
   fileType: 'text' | 'pdf';
   fileName?: string;
   metadata: OfferMetadata;

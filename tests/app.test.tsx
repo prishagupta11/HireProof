@@ -99,7 +99,7 @@ describe('HireProof Integration Test (React Testing Library)', () => {
 
     // Leading verdict sentence renders
     await waitFor(() => {
-      expect(screen.getByText(/This offer looks genuine\./i)).toBeDefined();
+      expect(screen.getByText(/No red flags found\./i)).toBeDefined();
       expect(screen.getByText(/What to do next/i)).toBeDefined();
     });
 

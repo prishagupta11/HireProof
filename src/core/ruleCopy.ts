@@ -114,7 +114,55 @@ export const RULE_COPY: Record<string, RuleCopyEntry> = {
       'One or more details were edited in the form after extraction. HireProof still evaluated the original values found inside the letter.',
     nextStep: 'Check the original letter text to confirm the sender email, company, and compensation.',
   },
+  SCAM_PAYMENT_REQUEST: {
+    title: 'Upfront payment or deposit requested',
+    explanation:
+      'The letter asks for money (processing fee, security deposit, training/kit charge, or UPI/bank transfer). Legitimate employers never charge candidates.',
+    nextStep: 'Do not send money, fees, or bank details.',
+  },
+  SCAM_MESSAGING_ONLY: {
+    title: 'Messaging-only or personal email contact requested',
+    explanation:
+      'The letter directs you to communicate exclusively over Telegram, WhatsApp, or a free personal email address.',
+    nextStep: 'Verify the recruiter using an official corporate email or company directory.',
+  },
+  SCAM_NO_INTERVIEW: {
+    title: 'No-interview hiring claim',
+    explanation:
+      'The letter offers immediate hiring or direct selection without any interview, which is a common scam indicator.',
+    nextStep: 'Treat uninterviewed job offers with extreme caution.',
+  },
+  SCAM_URGENCY: {
+    title: 'Artificial time pressure or urgency',
+    explanation:
+      'The letter pressures you to accept or pay within a short window (such as 24 hours) to discourage verification.',
+    nextStep: 'Take time to independently verify the employer before responding.',
+  },
+  DOMAIN_UNVERIFIABLE: {
+    title: "We could not verify this company's official domain",
+    explanation:
+      'This organization is not in our verified company registry, so we cannot confirm whether the sender domain is authentic.',
+    nextStep: 'Check the company website and contact their HR team directly.',
+  },
+  NEAR_DUPLICATE: {
+    title: 'Near-duplicate offer template detected',
+    explanation:
+      'This letter shares >= 90% of its wording with a previously checked offer, with only minor fields (such as name, reference, or amount) changed.',
+    nextStep: 'Confirm directly with the company why a nearly identical letter was issued.',
+  },
+  COMPENSATION_BENCHMARK_UNAVAILABLE: {
+    title: 'Salary benchmark unavailable for this currency',
+    explanation:
+      'Regional salary benchmarks currently cover INR compensation only. No points were deducted.',
+    nextStep: 'Compare the offered compensation against local market data for that currency.',
+  },
 };
+
+export const UNABLE_TO_CHECK_ITEMS: string[] = [
+  'Whether the company actually issued the letter',
+  'Whether the role exists',
+  'Domain age and registration history',
+];
 
 /**
  * Returns user-friendly copy for a given rule ID with a safe fallback.
@@ -142,9 +190,10 @@ export function getVerdictDisplay(verdict: Verdict): {
   switch (verdict) {
     case 'Likely Genuine':
       return {
-        label: 'Looks genuine',
+        label: 'No red flags found',
         tone: 'positive',
-        description: 'Key verification checks passed with official contact information and standard contractual terms.',
+        description:
+          'Automated checks found no red flags, though only an HR signature means "Confirmed by the company".',
       };
     case 'Caution':
       return {

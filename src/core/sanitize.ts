@@ -4,6 +4,8 @@
  * Enforces clean input without corrupting user text or HTML entity encoding.
  */
 
+import type { CurrencyCode } from '../types';
+
 export const MAX_DEFAULT_TEXT_LENGTH = 5000;
 export const MAX_OFFER_TEXT_LENGTH = 50000;
 
@@ -111,6 +113,34 @@ export function parseMoney(raw: string): number | null {
   // If number is between 1 and 500 without explicit "lakhs", assume already in LPA
   if (numVal > 0 && numVal <= 500) {
     return Math.round(numVal * 100) / 100;
+  }
+
+  return null;
+}
+
+/**
+ * Detects the primary currency symbol or ISO code in offer compensation text.
+ * Supports INR (₹), USD ($), GBP (£), and EUR (€).
+ *
+ * @param raw - Raw offer text or salary string.
+ * @returns Detected `CurrencyCode` or null if none found.
+ */
+export function detectCurrency(raw: string): CurrencyCode | null {
+  if (!raw || typeof raw !== 'string') {
+    return null;
+  }
+
+  if (/₹|\binr\b|\blpa\b|\blakhs?\b|\blacs?\b|\brs\.?\b/i.test(raw)) {
+    return 'INR';
+  }
+  if (/\$|\busd\b/i.test(raw)) {
+    return 'USD';
+  }
+  if (/£|\bgbp\b/i.test(raw)) {
+    return 'GBP';
+  }
+  if (/€|\beur\b/i.test(raw)) {
+    return 'EUR';
   }
 
   return null;

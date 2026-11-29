@@ -58,6 +58,10 @@ flowchart TD
 | :--- | :--- | :--- | :--- | :--- |
 | **Duplicate Detection** | `EXACT_DUPLICATE_HASH` | `critical` | **-90 pts** (Cap `10`) | Matches SHA-256 digest against stored/seed offers (excluding self `offerId`). |
 | **Fake / Spoofed Domain** | `DOMAIN_LOOKALIKE` | `critical` | **-45 pts** | Detects homoglyphs (`0->o`, `rn->m`), hyphenated spoofs (`google-hr.com`), or Levenshtein edit distance <= 2. |
+| **Unknown Company** | `DOMAIN_UNVERIFIABLE` | `warn` | **-15 pts** | Unregistered company; compares company tokens vs sender domain label (*"We could not verify this company's official domain."*). |
+| **Scam Language** | `SCAM_PAYMENT_REQUEST` / `MESSAGING_ONLY` / `NO_INTERVIEW` / `URGENCY` | `critical` / `warn` | **-50** (crit) / **-15** (max -30 warn) | Flags upfront fees/deposits/UPI, Telegram/WhatsApp-only contact, no-interview hiring, and 24h urgency traps. |
+| **Near-Duplicate** | `NEAR_DUPLICATE` | `warn` | **-25 pts** | 5-word shingle Jaccard similarity >= 0.9 against stored shingle fingerprints; lists differing fields (name, reference, amount). |
+| **Multi-Currency** | `COMPENSATION_BENCHMARK_UNAVAILABLE` | `info` | **0 pts** | Detects `₹`, `$`, `£`, `€`; runs salary benchmarks for INR only. |
 | **Free Webmail** | `DOMAIN_FREE_MAIL` | `critical` | **-35 pts** | Flags public webmail (`gmail.com`, `yahoo.com`, `protonmail.com`) used for corporate offers. |
 | **Domain Mismatch** | `DOMAIN_MISMATCH` | `warn` | **-30 pts** | Corporate domain does not match the official domain registry for the claimed company. |
 | **Salary Outlier** | `COMPENSATION_OUTLIER_HIGH` / `LOW` | `warn` | **-20 pts** | Flags base CTC > 2.5x or < 0.4x regional role median (`src/core/benchmarks.ts`). |
@@ -92,7 +96,7 @@ flowchart TD
 | **Authentication** | Firebase Google Sign-In (`VITE_FIREBASE_*` env vars; `emailVerified === true` required for HR) + in-browser PBKDF2-SHA-256 (150,000 iterations, 16-byte salt, constant-time comparison, 5-attempt lockout). | Enterprise OIDC/SAML SSO (Okta, Google Workspace, Entra ID) with enforced MFA. |
 | **Domain Registry** | Curated in-memory `OFFICIAL_DOMAINS` whitelist (`src/data/seed.ts`). | Real-time DNS TXT, WHOIS age, and SPF/DKIM/DMARC verification. |
 | **Cryptographic Signing** | In-browser non-extractable Web Crypto ECDSA P-256 session keys (`extractable: false`). | Hardware Security Modules (Google Cloud KMS / AWS KMS) with hardware-backed keys. |
-| **PDF Parsing** | Raw file byte SHA-256 hashing without heavy client-side PDF dependencies. | Sandboxed server/worker OCR (Google Cloud Document AI) with strict file-type validation. |
+| **PDF Extraction** | Bundled `pdfjs-dist` (first 10 pages, 5 MB cap, no CDN) extracts selectable text locally; scanned PDFs prompt the user to paste text. | Server-side OCR worker for scanned image PDFs. |
 
 ---
 

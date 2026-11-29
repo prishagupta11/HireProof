@@ -10,6 +10,14 @@ import { evaluateCompensation } from './benchmarks';
 import { detectClauses } from './clauses';
 import { isBlacklisted, computeEcosystemRisk } from './blacklist';
 import { extractMetadata } from './extractMetadata';
+import { evaluateScamLanguage } from './scamLanguage';
+import {
+  computeWordShingles,
+  computeJaccardSimilarity,
+  describeOfferFieldDifferences,
+  NEAR_DUPLICATE_THRESHOLD,
+  PENALTY_NEAR_DUPLICATE,
+} from './shingles';
 
 // Scoring Weights and Penalties
 export const INITIAL_SCORE = 100;
@@ -18,6 +26,7 @@ export const PENALTY_EXACT_DUPLICATE = 90;
 export const PENALTY_FREE_MAIL = 35;
 export const PENALTY_LOOKALIKE_DOMAIN = 45;
 export const PENALTY_DOMAIN_MISMATCH = 30;
+export const PENALTY_DOMAIN_UNVERIFIABLE = 15;
 export const PENALTY_COMPENSATION_OUTLIER = 20;
 export const PENALTY_PER_MISSING_CLAUSE = 5;
 export const MAX_CLAUSE_PENALTY = 25;
@@ -162,10 +171,55 @@ export function runVerification(
     findings.push(domainFinding);
   }
 
-  // 3. Compensation Benchmark Outlier Check (uses letter-derived values)
-  const compFinding = evaluateCompensation(effectiveRole, effectiveCtc);
+  // 3. Compensation Benchmark Outlier Check (uses letter-derived values & currency)
+  const effectiveCurrency = extracted.currency || input.metadata.currency || null;
+  const compFinding = evaluateCompensation(effectiveRole, effectiveCtc, effectiveCurrency);
   if (compFinding) {
     findings.push(compFinding);
+  }
+
+  // 3b. Scam-Language Rules (payment requests, messaging-only, no-interview, urgency)
+  const scamFindings = evaluateScamLanguage(input.rawText);
+  for (const sf of scamFindings) {
+    findings.push(sf);
+  }
+
+  // 3c. Near-Duplicate 5-Word Shingle Jaccard Check (>= 0.9)
+  if (input.rawText && input.rawText.trim().length > 0 && context.existingOffers?.length) {
+    const inputShingles = computeWordShingles(input.rawText);
+    if (inputShingles.length > 0) {
+      let bestSim = 0;
+      let bestMatch: (typeof context.existingOffers)[number] | null = null;
+      for (const existing of context.existingOffers) {
+        if (input.offerId && existing.id === input.offerId) continue;
+        if (!existing.shingleHashes || existing.shingleHashes.length === 0) continue;
+        const sim = computeJaccardSimilarity(inputShingles, existing.shingleHashes);
+        if (sim >= NEAR_DUPLICATE_THRESHOLD && sim > bestSim) {
+          bestSim = sim;
+          bestMatch = existing;
+        }
+      }
+      if (bestMatch) {
+        const diffs = describeOfferFieldDifferences(
+          {
+            candidateName: extracted.candidateName,
+            baseCtcLpa: effectiveCtc,
+          },
+          {
+            candidateName: bestMatch.candidateName,
+            reference: bestMatch.reference,
+            baseCtcLpa: bestMatch.metadata.baseCtcLpa,
+          }
+        );
+        const diffSuffix = diffs.length > 0 ? ` Differing fields: ${diffs.join(', ')}.` : '';
+        findings.push({
+          ruleId: 'NEAR_DUPLICATE',
+          severity: 'warn',
+          pointsDeducted: PENALTY_NEAR_DUPLICATE,
+          message: `Near-duplicate offer wording detected (${Math.round(bestSim * 100)}% 5-word shingle similarity with ${bestMatch.reference || bestMatch.id}).${diffSuffix}`,
+        });
+      }
+    }
   }
 
   // 4. Contractual Clauses Detection
@@ -356,5 +410,5 @@ export function getLeadingVerdictSentence(
     return 'This offer contains non-standard terms that require caution before signing.';
   }
 
-  return 'This offer looks genuine.';
+  return 'No red flags found.';
 }

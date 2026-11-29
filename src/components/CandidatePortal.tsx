@@ -22,7 +22,9 @@ import { cleanOfferText, MAX_OFFER_TEXT_LENGTH } from '../core/sanitize';
 import { runVerification, getLeadingVerdictSentence } from '../core/detection';
 import { DEFAULT_CONSENT_SETTINGS } from '../core/consent';
 import { generateOfferReference } from '../core/reference';
-import { getRuleCopy, getVerdictDisplay } from '../core/ruleCopy';
+import { getRuleCopy, getVerdictDisplay, UNABLE_TO_CHECK_ITEMS } from '../core/ruleCopy';
+import { extractTextFromPdfBytes } from '../core/pdfExtract';
+import { computeWordShingles } from '../core/shingles';
 import { DEMO_SCENARIOS, type DemoScenario } from '../data/seed';
 import { ConsentPanel } from './ConsentPanel';
 
@@ -208,10 +210,21 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
             if (currentReqId === hashRequestIdRef.current) {
               setOfferHash(hash);
             }
+            const extractedPdf = await extractTextFromPdfBytes(buffer);
+            if (extractedPdf.isScanned || !extractedPdf.text.trim()) {
+              setRawText('');
+              setPdfNote(
+                'This PDF looks like a scan with no selectable text. Please paste the offer letter text above before verifying.'
+              );
+            } else {
+              const safeText = cleanOfferText(extractedPdf.text);
+              setRawText(safeText);
+              updateExtractedDetails(safeText);
+              setPdfNote(
+                `Extracted text from ${extractedPdf.pagesProcessed} of ${extractedPdf.pageCount} PDF page(s) locally. Raw PDF bytes were hashed.`
+              );
+            }
           }
-          setPdfNote(
-            'PDF files are hashed directly as raw bytes. Please confirm the extracted details below.'
-          );
         } catch {
           setFileError('Could not read the PDF file. Please try pasting the text instead.');
         }
@@ -343,6 +356,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
         reference: offerReference,
         candidateName: resolveCandidateName(candidateName, userDisplayName),
         offerHash: effectiveHash,
+        shingleHashes: computeWordShingles(rawText),
         fileType,
         fileName: fileName || (fileType === 'pdf' ? 'Uploaded_Document.pdf' : 'Pasted_Offer.txt'),
         metadata: refinedMetadata,
@@ -533,6 +547,21 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
                 </ul>
               </div>
             )}
+          </div>
+
+          {/* What we could not check */}
+          <div className="next-steps-section" aria-labelledby="unable-to-check-heading">
+            <h2 id="unable-to-check-heading" className="next-steps-heading">
+              What we could not check
+            </h2>
+            <ul className="next-steps-list">
+              {UNABLE_TO_CHECK_ITEMS.map((item, idx) => (
+                <li key={idx}>{item}</li>
+              ))}
+            </ul>
+            <p className="field-hint" style={{ marginTop: '0.5rem' }}>
+              Only an official HR signature means &ldquo;Confirmed by the company&rdquo;.
+            </p>
           </div>
 
           {/* Practical checklist: What to do next */}
