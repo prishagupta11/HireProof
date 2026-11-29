@@ -1,0 +1,149 @@
+/**
+ * @file src/types/index.ts
+ * Unified TypeScript type definitions for OfferTrust.
+ */
+
+export type Role = 'candidate' | 'hr' | 'auditor';
+
+export type Action =
+  | 'upload_offer'
+  | 'verify_offer'
+  | 'configure_consent'
+  | 'report_fraud'
+  | 'approve_sign'
+  | 'audit_discrepancies'
+  | 'confirm_fraud'
+  | 'view_benchmarks'
+  | 'view_blacklist';
+
+export type Verdict = 'Likely Genuine' | 'Caution' | 'High Risk' | 'Duplicate';
+
+export type FindingSeverity = 'info' | 'warn' | 'critical';
+
+export interface Finding {
+  ruleId: string;
+  severity: FindingSeverity;
+  pointsDeducted: number;
+  message: string;
+}
+
+export interface VerificationResult {
+  trustScore: number;
+  verdict: Verdict;
+  findings: Finding[];
+}
+
+export interface OfferMetadata {
+  company: string | null;
+  role: string | null;
+  baseCtcLpa: number | null;
+  bonusLpa: number | null;
+  recruiterEmail: string | null;
+  issueDate: string | null;
+  confidence: Record<string, number>;
+}
+
+export interface ExtractedClauseResult {
+  present: string[];
+  missing: string[];
+}
+
+export interface ConsentSettings {
+  maskName: boolean;
+  maskJoiningDate: boolean;
+  benchmarkOnly: boolean;
+  expiringLink: boolean;
+  linkTtlHours: number;
+}
+
+export interface SharedOfferView {
+  offerId: string;
+  company: string | null;
+  role: string | null;
+  compensationDisplay: string;
+  candidateName: string | null;
+  joiningDate: string | null;
+  verificationStatus: Verdict;
+  trustScore: number;
+  isBenchmarkOnly: boolean;
+  expiresAt?: string;
+}
+
+export interface ExpiringLink {
+  id: string;
+  offerId: string;
+  token: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface FraudReport {
+  id: string;
+  target: string;
+  targetType: 'email' | 'company';
+  reason: string;
+  evidenceHash: string;
+  reporterRole: Role;
+  timestamp: string;
+  status: 'Under Review' | 'Verified Fraud';
+}
+
+export interface BlacklistEntry {
+  target: string;
+  targetType: 'email' | 'company';
+  status: 'Under Review' | 'Verified Fraud';
+  reportCount: number;
+  evidenceHashes: string[];
+  reports: FraudReport[];
+  ecosystemRisk: number;
+  lastUpdated: string;
+}
+
+export interface CompensationBenchmark {
+  role: string;
+  minLpa: number;
+  medianLpa: number;
+  maxLpa: number;
+  sampleCount: number;
+}
+
+export interface OfficialDomainEntry {
+  company: string;
+  domains: string[];
+}
+
+export interface HrApproval {
+  approvedBy: string;
+  approvedAt: string;
+  signature: string;
+  publicKeyJwk: JsonWebKey;
+}
+
+export interface OfferDiscrepancy {
+  flaggedBy: string;
+  flaggedAt: string;
+  reason: string;
+}
+
+export interface OfferItem {
+  id: string;
+  candidateName: string;
+  rawText: string;
+  offerHash: string;
+  fileType: 'text' | 'pdf';
+  fileName?: string;
+  metadata: OfferMetadata;
+  consent: ConsentSettings;
+  verificationResult: VerificationResult;
+  hrApproval?: HrApproval;
+  discrepancies?: OfferDiscrepancy[];
+  createdAt: string;
+}
+
+export interface VerificationContext {
+  existingOffers: OfferItem[];
+  officialDomains: Record<string, string[]>;
+  blacklistEntries: BlacklistEntry[];
+  fraudReports: FraudReport[];
+  joiningDateCandidate?: string | null;
+}
