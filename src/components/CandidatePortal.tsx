@@ -19,7 +19,7 @@ import type {
 import { sha256Hex, normalizeOfferText } from '../core/hash';
 import { extractMetadata, resolveCandidateName } from '../core/extractMetadata';
 import { cleanOfferText, MAX_OFFER_TEXT_LENGTH } from '../core/sanitize';
-import { runVerification } from '../core/detection';
+import { runVerification, getLeadingVerdictSentence } from '../utils/offerVerifier';
 import { DEFAULT_CONSENT_SETTINGS } from '../core/consent';
 import { generateOfferReference } from '../core/reference';
 import { getRuleCopy, getVerdictDisplay } from '../core/ruleCopy';
@@ -40,79 +40,6 @@ interface CandidatePortalProps {
   userDisplayName?: string | null;
   selectedOfferToView?: OfferItem | null;
   onClearSelectedOffer?: () => void;
-}
-
-/**
- * Derives a single, plain, authoritative summary sentence for the verdict.
- */
-function getLeadingVerdictSentence(result: VerificationResult, metadata: OfferMetadata): string {
-  if (result.verdict === 'Duplicate') {
-    return 'This offer is an exact duplicate of one already registered.';
-  }
-
-  const findings = result.findings;
-
-  // 1. Lookalike domain check
-  const hasLookalike = findings.some((f) => f.ruleId === 'DOMAIN_LOOKALIKE');
-  if (hasLookalike) {
-    const domain = metadata.company
-      ? `${metadata.company.toLowerCase().replace(/[^a-z0-9]/g, '')}.com`
-      : 'google.com';
-    return `Be careful: the sender's email domain imitates ${domain}.`;
-  }
-
-  // 2. Blacklist / Verified Fraud
-  const hasBlacklist = findings.some((f) => f.ruleId === 'BLACKLIST_VERIFIED_FRAUD');
-  if (hasBlacklist) {
-    return 'Be careful: this recruiter or organization is on our confirmed scam list.';
-  }
-
-  // 3. Upfront fee / Advance fee warning
-  const hasFee = findings.some(
-    (f) =>
-      (f.ruleId === 'SEVERITY_CAP' && f.message.toLowerCase().includes('fee')) ||
-      f.message.toLowerCase().includes('deposit')
-  );
-  if (hasFee) {
-    return 'Be careful: this offer demands upfront payment, which legitimate employers never do.';
-  }
-
-  // 4. Missing contractual clauses
-  const hasMissingClauses = findings.some((f) => f.ruleId === 'MISSING_CONTRACT_CLAUSES');
-  if (hasMissingClauses) {
-    return 'This offer is missing three standard legal clauses.';
-  }
-
-  // 5. Free webmail address
-  const hasFreemail = findings.some((f) => f.ruleId === 'DOMAIN_FREE_MAIL');
-  if (hasFreemail) {
-    return "Be careful: the recruiter used a personal email address instead of the company's verified domain.";
-  }
-
-  // 6. Domain mismatch
-  const hasMismatch = findings.some((f) => f.ruleId === 'DOMAIN_MISMATCH');
-  if (hasMismatch) {
-    return "Be careful: the recruiter's email domain does not match the company named in the offer.";
-  }
-
-  // 7. Salary compensation outlier
-  const hasOutlier = findings.some((f) => f.ruleId.startsWith('COMPENSATION_OUTLIER'));
-  if (hasOutlier) {
-    return 'The compensation offered is significantly outside normal industry benchmarks for this role.';
-  }
-
-  // 8. General High Risk fallback
-  if (result.verdict === 'High Risk') {
-    return 'This offer shows critical risk signals and appears to be fraudulent.';
-  }
-
-  // 9. General Caution fallback
-  if (result.verdict === 'Caution') {
-    return 'This offer contains non-standard terms that require caution before signing.';
-  }
-
-  // 10. Default genuine
-  return 'This offer looks genuine.';
 }
 
 export const CandidatePortal: React.FC<CandidatePortalProps> = ({

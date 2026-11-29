@@ -6,8 +6,8 @@
 
 import React, { useState, useMemo, useCallback } from 'react';
 import type { ConsentSettings, ExpiringLink, OfferItem } from '../types';
-import { buildSharedView, encodeCrossBrowserPayload } from '../core/consent';
-import { resolveCandidateName } from '../core/extractMetadata';
+import { encodeCrossBrowserPayload } from '../core/consent';
+import { filterOfferForSharing } from '../utils/consentFilter';
 import { TrustBadge } from './TrustBadge';
 import { LockIcon, ShieldIcon, CopyIcon, CheckIcon } from './Icons';
 
@@ -31,8 +31,8 @@ export const ConsentPanel: React.FC<ConsentPanelProps> = ({
   const [consentSavedNotice, setConsentSavedNotice] = useState<boolean>(false);
 
   const sharedView = useMemo(() => {
-    return buildSharedView(offer, offer.consent);
-  }, [offer]);
+    return filterOfferForSharing(offer, offer.consent, userDisplayName);
+  }, [offer, userDisplayName]);
 
   const handleToggle = useCallback(
     (key: keyof ConsentSettings) => {
@@ -241,16 +241,7 @@ export const ConsentPanel: React.FC<ConsentPanelProps> = ({
             <div className="preview-field">
               <span className="field-label">Candidate name:</span>
               <span className="field-val">
-                {sharedView.candidateName === null ? (
-                  <em className="text-muted">[Hidden per your request]</em>
-                ) : offer.consent.maskName ? (
-                  sharedView.candidateName
-                ) : (
-                  resolveCandidateName(
-                    offer.metadata?.candidateName || sharedView.candidateName,
-                    userDisplayName
-                  )
-                )}
+                {sharedView.candidateName || <em className="text-muted">[Hidden per your request]</em>}
               </span>
             </div>
 
