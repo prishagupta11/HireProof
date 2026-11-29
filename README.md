@@ -1,7 +1,7 @@
 # HireProof – Transparent & Verified Recruitment Offer Portal
 
 > Vertical: **OfferTrust – Recruitment & HR Verification**  
-> Live Deployment URL: `LIVE_URL_HERE`
+> Live Deployment URL: `https://hireproof-2026.web.app` (Google Cloud Global CDN)
 
 ---
 
