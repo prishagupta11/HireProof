@@ -9,6 +9,7 @@ import { evaluateRecruiterDomain } from './domainRules';
 import { evaluateCompensation } from './benchmarks';
 import { detectClauses } from './clauses';
 import { isBlacklisted, computeEcosystemRisk } from './blacklist';
+import { extractMetadata } from './extractMetadata';
 
 // Scoring Weights and Penalties
 export const INITIAL_SCORE = 100;
@@ -25,6 +26,7 @@ export const PENALTY_BLACKLIST_UNDER_REVIEW = 25;
 export const MAX_ECOSYSTEM_RISK_PENALTY = 15;
 export const PENALTY_RECRUITER_EMAIL_MISSING = 10;
 export const PENALTY_RECRUITER_EMAIL_INVALID = 30;
+export const PENALTY_FIELD_EDITED = 15;
 
 // Severity Caps & Thresholds
 export const SCORE_CAP_CRITICAL = 39;
@@ -91,18 +93,77 @@ export function runVerification(
     };
   }
 
-  // 2. Domain & Email Heuristic Check
+  // 1b. Derive authoritative metadata from rawText to prevent edited-field bypasses
+  const extracted = extractMetadata(input.rawText);
+
+  const effectiveCompany = extracted.company || input.metadata.company;
+  if (
+    extracted.company &&
+    input.metadata.company &&
+    extracted.company.trim().toLowerCase() !== input.metadata.company.trim().toLowerCase()
+  ) {
+    findings.push({
+      ruleId: 'FIELD_EDITED',
+      severity: 'warn',
+      pointsDeducted: PENALTY_FIELD_EDITED,
+      message: `Edited field "company": letter has "${extracted.company}", form had "${input.metadata.company}". Verified using the letter's value.`,
+    });
+  }
+
+  const effectiveRole = extracted.role || input.metadata.role;
+  if (
+    extracted.role &&
+    input.metadata.role &&
+    extracted.role.trim().toLowerCase() !== input.metadata.role.trim().toLowerCase()
+  ) {
+    findings.push({
+      ruleId: 'FIELD_EDITED',
+      severity: 'warn',
+      pointsDeducted: PENALTY_FIELD_EDITED,
+      message: `Edited field "role": letter has "${extracted.role}", form had "${input.metadata.role}". Verified using the letter's value.`,
+    });
+  }
+
+  const effectiveCtc = extracted.baseCtcLpa !== null ? extracted.baseCtcLpa : input.metadata.baseCtcLpa;
+  if (
+    extracted.baseCtcLpa !== null &&
+    input.metadata.baseCtcLpa !== null &&
+    Math.abs(extracted.baseCtcLpa - input.metadata.baseCtcLpa) > 0.01
+  ) {
+    findings.push({
+      ruleId: 'FIELD_EDITED',
+      severity: 'warn',
+      pointsDeducted: PENALTY_FIELD_EDITED,
+      message: `Edited field "CTC": letter has "${extracted.baseCtcLpa} LPA", form had "${input.metadata.baseCtcLpa} LPA". Verified using the letter's value.`,
+    });
+  }
+
+  const effectiveEmail = extracted.recruiterEmail || input.metadata.recruiterEmail;
+  if (
+    extracted.recruiterEmail &&
+    input.metadata.recruiterEmail &&
+    extracted.recruiterEmail.trim().toLowerCase() !== input.metadata.recruiterEmail.trim().toLowerCase()
+  ) {
+    findings.push({
+      ruleId: 'FIELD_EDITED',
+      severity: 'warn',
+      pointsDeducted: PENALTY_FIELD_EDITED,
+      message: `Edited field "sender email": letter has "${extracted.recruiterEmail}", form had "${input.metadata.recruiterEmail}". Verified using the letter's value.`,
+    });
+  }
+
+  // 2. Domain & Email Heuristic Check (uses letter-derived values)
   const domainFinding = evaluateRecruiterDomain(
-    input.metadata.recruiterEmail,
-    input.metadata.company,
+    effectiveEmail,
+    effectiveCompany,
     context.officialDomains
   );
   if (domainFinding) {
     findings.push(domainFinding);
   }
 
-  // 3. Compensation Benchmark Outlier Check
-  const compFinding = evaluateCompensation(input.metadata.role, input.metadata.baseCtcLpa);
+  // 3. Compensation Benchmark Outlier Check (uses letter-derived values)
+  const compFinding = evaluateCompensation(effectiveRole, effectiveCtc);
   if (compFinding) {
     findings.push(compFinding);
   }
@@ -127,9 +188,9 @@ export function runVerification(
     });
   }
 
-  // 5. Blacklist / Threat Intelligence Check
-  const targetEmail = input.metadata.recruiterEmail || '';
-  const targetCompany = input.metadata.company || '';
+  // 5. Blacklist / Threat Intelligence Check (uses letter-derived values)
+  const targetEmail = effectiveEmail || '';
+  const targetCompany = effectiveCompany || '';
 
   const emailBlacklist = isBlacklisted(targetEmail, context.blacklistEntries);
   const companyBlacklist = isBlacklisted(targetCompany, context.blacklistEntries);
@@ -225,4 +286,75 @@ export function runVerification(
     verdict,
     findings,
   };
+}
+
+/**
+ * Derives a single, plain-language, authoritative summary sentence
+ * explaining the primary driver of the verification verdict.
+ *
+ * @param result - VerificationResult containing trustScore, verdict, and findings.
+ * @param metadata - Extracted or user-edited offer metadata.
+ * @returns Human-readable verdict summary sentence.
+ */
+export function getLeadingVerdictSentence(
+  result: VerificationResult,
+  metadata: OfferMetadata
+): string {
+  if (result.verdict === 'Duplicate') {
+    return 'This offer is an exact duplicate of one already registered.';
+  }
+
+  const findings = result.findings;
+
+  const hasLookalike = findings.some((f) => f.ruleId === 'DOMAIN_LOOKALIKE');
+  if (hasLookalike) {
+    const domain = metadata.company
+      ? `${metadata.company.toLowerCase().replace(/[^a-z0-9]/g, '')}.com`
+      : 'google.com';
+    return `Be careful: the sender's email domain imitates ${domain}.`;
+  }
+
+  const hasBlacklist = findings.some((f) => f.ruleId === 'BLACKLIST_VERIFIED_FRAUD');
+  if (hasBlacklist) {
+    return 'Be careful: this recruiter or organization is on our confirmed scam list.';
+  }
+
+  const hasFee = findings.some(
+    (f) =>
+      (f.ruleId === 'SEVERITY_CAP' && f.message.toLowerCase().includes('fee')) ||
+      f.message.toLowerCase().includes('deposit')
+  );
+  if (hasFee) {
+    return 'Be careful: this offer demands upfront payment, which legitimate employers never do.';
+  }
+
+  const hasMissingClauses = findings.some((f) => f.ruleId === 'MISSING_CONTRACT_CLAUSES');
+  if (hasMissingClauses) {
+    return 'This offer is missing three standard legal clauses.';
+  }
+
+  const hasFreemail = findings.some((f) => f.ruleId === 'DOMAIN_FREE_MAIL');
+  if (hasFreemail) {
+    return "Be careful: the recruiter used a personal email address instead of the company's verified domain.";
+  }
+
+  const hasMismatch = findings.some((f) => f.ruleId === 'DOMAIN_MISMATCH');
+  if (hasMismatch) {
+    return "Be careful: the recruiter's email domain does not match the company named in the offer.";
+  }
+
+  const hasOutlier = findings.some((f) => f.ruleId.startsWith('COMPENSATION_OUTLIER'));
+  if (hasOutlier) {
+    return 'The compensation offered is significantly outside normal industry benchmarks for this role.';
+  }
+
+  if (result.verdict === 'High Risk') {
+    return 'This offer shows critical risk signals and appears to be fraudulent.';
+  }
+
+  if (result.verdict === 'Caution') {
+    return 'This offer contains non-standard terms that require caution before signing.';
+  }
+
+  return 'This offer looks genuine.';
 }

@@ -24,7 +24,13 @@ Job candidates, HR teams, and recruiting organizations face systemic trust and p
 
 ## 2. Approach and Logical Decision-Making Engine
 
-HireProof employs a deterministic, auditable, client-side verification pipeline (`src/core/detection.ts` & `src/utils/offerVerifier.ts`) where every deduction outputs a structured `Finding` containing `ruleId`, `severity`, `pointsDeducted`, and plain-language `message`.
+HireProof employs a deterministic, auditable, client-side verification pipeline (`src/core/detection.ts`) where every deduction outputs a structured `Finding` containing `ruleId`, `severity`, `pointsDeducted`, and plain-language `message`.
+
+### Edited-Field Exploit Protection
+To prevent an attacker or user from bypassing domain or salary checks by editing extracted form fields after pasting a letter, `runVerification()` re-extracts `company`, `role`, `recruiterEmail`, `baseCtcLpa`, and statutory clauses directly from `rawText` (`extractMetadata(rawText)`):
+- Domain, blacklist, and compensation rules **always** evaluate the values found inside the letter text.
+- If any form field differs from the letter's extracted value, a `FIELD_EDITED` (`warn`, **-15 pts**) finding is recorded naming the field, the letter's value, and the edited value, and the UI displays a plain notice (e.g., *"You changed the sender email. We still checked the one in the letter."*).
+- If `rawText` is empty (such as an image-only PDF), the UI requires pasting the letter text before verification can run.
 
 ### Decision-Making Pipeline
 
@@ -57,7 +63,7 @@ flowchart TD
 | **Salary Outlier** | `COMPENSATION_OUTLIER_HIGH` / `LOW` | `warn` | **-20 pts** | Flags base CTC > 2.5x or < 0.4x regional role median (`src/core/benchmarks.ts`). |
 | **Missing Clauses** | `MISSING_CONTRACT_CLAUSES` | `warn` / `info` | **-5 pts/clause** (Max `-25`) | Audits 7 statutory clauses: probation, notice, joining date, termination, signatory, breakup, BGV. |
 | **Blacklist Match** | `BLACKLIST_VERIFIED_FRAUD` / `UNDER_REVIEW` | `critical` / `warn` | **-60 pts** / **-25 pts** | Exact case-insensitive match against evidence-backed Community Fraud Blacklist. |
-| **Consent Masking** | `buildSharedView` (`src/utils/consentFilter.ts`) | N/A | Whitelist Projection | Strips raw offer text & recruiter email; enforces `maskName`, `maskJoiningDate`, `benchmarkOnly`, and TTL expiry. |
+| **Consent Masking** | `buildSharedView` / `filterOfferForSharing` (`src/core/consent.ts`) | N/A | Whitelist Projection | Strips raw offer text & recruiter email; enforces `maskName`, `maskJoiningDate`, `benchmarkOnly`, and TTL expiry. |
 
 ---
 
@@ -66,14 +72,14 @@ flowchart TD
 **Live Application:** [https://hireproof-2026.web.app/](https://hireproof-2026.web.app/)
 
 1. **Candidate Offer Verification Flow (`/check`):**
-   - **Intake:** Candidates paste offer text or upload a `.txt`/`.pdf` file. Raw text never leaves the browser; a deterministic SHA-256 digest is computed locally via `crypto.subtle.digest`.
+   - **Intake:** Candidates paste offer text or upload a `.txt`/`.pdf` file. HireProof reads the letter locally in your browser—raw text never leaves your device and is **never stored** in `localStorage`. Only the SHA-256 fingerprint, extracted metadata, verdict, score, findings, and consent settings are persisted.
    - **Metadata Extraction:** `extractMetadata()` parses company, role, CTC, recruiter email, dates, and `candidateName` (falling back to the logged-in user's `displayName` or `"Candidate"`).
    - **Explainable Results:** Displays the trust score (0–100), `HP-XXXX-XXXX` reference code, SHA-256 fingerprint, grouped findings (*"What worries us"* / *"What looks fine"*), and next-step guidance.
-2. **Granular Consent & Privacy Sharing (`ConsentPanel` & `src/utils/consentFilter.ts`):**
+2. **Granular Consent & Privacy Sharing (`ConsentPanel` & `src/core/consent.ts`):**
    - Candidates toggle **Mask Candidate Name**, **Mask Joining Date**, or **Benchmark-Only Mode** with a live *"What others will see"* preview, and generate 128-bit expiring verification links (`#verify=...`).
 3. **HR Verifier Flow (`/hr`):**
-   - Corporate HR verifiers authenticate with a company-bound domain (`OFFICIAL_DOMAINS`) or Google Sign-In, inspect company-scoped offers, verify document integrity, and sign authentic offers using Web Crypto **ECDSA P-256** non-exportable keys (`src/core/signing.ts`).
-4. **Public Transparency Ledger & Fraud Blacklist (`/reports` & `src/utils/fraudBlacklist.ts`):**
+   - Corporate HR verifiers authenticate with a company-bound domain (`OFFICIAL_DOMAINS`) or Google Sign-In (`emailVerified === true` required before granting HR privileges), inspect company-scoped offers, verify document integrity, and sign authentic offers using Web Crypto **ECDSA P-256** non-exportable keys (`src/core/signing.ts`). Sample HR sessions cannot produce company-verified signatures—their approvals are labeled *"Sample signature (not company-verified)"* and excluded from *"Confirmed by the company"*.
+4. **Public Transparency Ledger & Fraud Blacklist (`/reports` & `src/core/blacklist.ts`):**
    - Displays anonymized compensation benchmarks alongside the Community Fraud Blacklist. Submitting a fraud report requires a valid **64-character hexadecimal SHA-256 evidence fingerprint** (`EVIDENCE_HASH_REGEX`), rejects duplicate evidence submissions, and escalates entities with >= 3 distinct evidenced reports to `Verified Fraud`.
 
 ---
@@ -83,7 +89,7 @@ flowchart TD
 | Dimension | Current MVP Implementation | Production Evolution |
 | :--- | :--- | :--- |
 | **Storage & Persistence** | Client-side `localStorage` & `sessionStorage` with safe error boundaries (`src/store/useStore.ts`). | PostgreSQL / CockroachDB with Row-Level Security (RLS) and Redis session store. |
-| **Authentication** | Firebase Google Sign-In (`src/core/firebaseAuth.ts`) + in-browser PBKDF2-SHA-256 (150,000 iterations, 16-byte salt, constant-time comparison, 5-attempt lockout). | Enterprise OIDC/SAML SSO (Okta, Google Workspace, Entra ID) with enforced MFA. |
+| **Authentication** | Firebase Google Sign-In (`VITE_FIREBASE_*` env vars; `emailVerified === true` required for HR) + in-browser PBKDF2-SHA-256 (150,000 iterations, 16-byte salt, constant-time comparison, 5-attempt lockout). | Enterprise OIDC/SAML SSO (Okta, Google Workspace, Entra ID) with enforced MFA. |
 | **Domain Registry** | Curated in-memory `OFFICIAL_DOMAINS` whitelist (`src/data/seed.ts`). | Real-time DNS TXT, WHOIS age, and SPF/DKIM/DMARC verification. |
 | **Cryptographic Signing** | In-browser non-extractable Web Crypto ECDSA P-256 session keys (`extractable: false`). | Hardware Security Modules (Google Cloud KMS / AWS KMS) with hardware-backed keys. |
 | **PDF Parsing** | Raw file byte SHA-256 hashing without heavy client-side PDF dependencies. | Sandboxed server/worker OCR (Google Cloud Document AI) with strict file-type validation. |
@@ -92,9 +98,6 @@ flowchart TD
 
 ## 5. System Architecture & Module Map
 
-- **`src/utils/offerVerifier.ts`**: Clean facade & structured reason-code constants for offer verification (`EXACT_DUPLICATE_HASH`, domain, compensation, clause, and blacklist checks).
-- **`src/utils/consentFilter.ts`**: Modular consent-based PII filtering, name resolution, and expiring shareable view builders.
-- **`src/utils/fraudBlacklist.ts`**: Evidence-backed fraud report validation and blacklist escalation helpers.
 - **`src/core/`**: Core cryptographic & heuristic engines (`hash.ts`, `detection.ts`, `domainRules.ts`, `benchmarks.ts`, `clauses.ts`, `consent.ts`, `blacklist.ts`, `signing.ts`, `auth.ts`, `firebaseAuth.ts`, `rbac.ts`, `sanitize.ts`, `extractMetadata.ts`, `reference.ts`, `ruleCopy.ts`).
 - **`src/components/`**: Accessible React 18 editorial UI components (`HeaderNav.tsx`, `LandingPage.tsx`, `CandidatePortal.tsx`, `ConsentPanel.tsx`, `CandidateMyOffers.tsx`, `HrVerifier.tsx`, `PublicLedger.tsx`, `ReportForm.tsx`, `AuthView.tsx`).
 
@@ -118,10 +121,16 @@ npm run build         # Production Vite bundle
 
 ---
 
-## 8. Quick Start & Deployment
+## 8. Deployment & Security Configuration
 
 ```bash
+cp .env.example .env  # Fill in your VITE_FIREBASE_* values
 npm install
 npm run dev           # Local Vite dev server
 npx firebase-tools deploy --only hosting   # Deploy to https://hireproof-2026.web.app/
 ```
+
+### Deployment Notes
+- **API Key Domain Restriction:** In Google Cloud Console -> APIs & Services -> Credentials, restrict your `VITE_FIREBASE_API_KEY` (HTTP referrers) strictly to your app's authorized domains (`hireproof-2026.web.app/*`, `hireproof-2026.firebaseapp.com/*`, and your Cloud Run domain).
+- **Authorized Domains:** When deploying to Cloud Run or a custom domain, add the Cloud Run domain in **Firebase Console -> Authentication -> Settings -> Authorized domains** so Google Sign-In popups succeed.
+- **CSP Headers:** Both `nginx/default.conf.template` and `firebase.json` enforce a strict Content-Security-Policy (`default-src 'self'`, Firebase Auth hosts only), `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Permissions-Policy`.

@@ -587,7 +587,7 @@ export const App: React.FC = () => {
                   <strong>Client-side verification:</strong> All text normalization, metadata parsing, and heuristic rule evaluations run entirely within your local browser.
                 </li>
                 <li>
-                  <strong>Cryptographic fingerprints:</strong> Offers and evidence files are identified via irreversible SHA-256 digests. Raw document text is never stored in public registries.
+                  <strong>Cryptographic fingerprints:</strong> Offers and evidence files are identified via irreversible SHA-256 digests. Raw document text is never stored in browser storage or public registries—only the fingerprint, extracted details, and findings are saved.
                 </li>
                 <li>
                   <strong>Password security:</strong> Accounts use PBKDF2-SHA-256 with 150,000 iterations and unique random 16-byte salts per user. Plaintext passwords never exist in storage.

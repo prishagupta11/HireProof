@@ -6,6 +6,10 @@
 
 import React from 'react';
 import type { BlacklistEntry, FraudReport } from '../types';
+import { runVerification } from '../core/detection';
+import { extractMetadata } from '../core/extractMetadata';
+import { getRuleCopy, getVerdictDisplay } from '../core/ruleCopy';
+import { DEMO_RAW_TEXTS, OFFICIAL_DOMAINS } from '../data/seed';
 
 export interface LandingPageProps {
   onCheckOffer: () => void;
@@ -29,22 +33,79 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   blacklistEntries = [],
   fraudReports = [],
 }) => {
-  // Derive top recent scam reports
+  // Compute real engine output for the g00gle-hr.com example panel
+  const exampleData = React.useMemo(() => {
+    const sampleText = DEMO_RAW_TEXTS.lookalikeGoogle;
+    const meta = extractMetadata(sampleText);
+    const result = runVerification(
+      {
+        rawText: sampleText,
+        offerHash: 'landing-example-preview-hash',
+        metadata: meta,
+      },
+      {
+        existingOffers: [],
+        officialDomains: OFFICIAL_DOMAINS,
+        blacklistEntries: [],
+        fraudReports: [],
+      }
+    );
+    const verdictInfo = getVerdictDisplay(result.verdict);
+    return { meta, result, verdictInfo };
+  }, []);
+
+  // Derive grouped recent scam reports (one row per target, with report count and latest reason)
   const recentScams = React.useMemo(() => {
-    if (fraudReports.length > 0) {
-      return fraudReports.slice(0, 4).map((r) => ({
-        target: r.target,
-        reason: r.reason,
-        date: r.timestamp.slice(0, 10),
-        status: r.status === 'Verified Fraud' ? 'Confirmed fraud' : 'Under review',
-      }));
+    const grouped = new Map<
+      string,
+      { target: string; reason: string; date: string; reportCount: number; status: string }
+    >();
+
+    for (const r of fraudReports) {
+      const key = r.target.trim().toLowerCase();
+      const date = r.timestamp.slice(0, 10);
+      const existing = grouped.get(key);
+      const isConfirmed = r.status === 'Verified Fraud';
+      if (!existing) {
+        grouped.set(key, {
+          target: r.target,
+          reason: r.reason,
+          date,
+          reportCount: 1,
+          status: isConfirmed ? 'Confirmed fraud' : 'Under review',
+        });
+      } else {
+        existing.reportCount += 1;
+        if (date >= existing.date) {
+          existing.date = date;
+          existing.reason = r.reason;
+        }
+        if (isConfirmed) {
+          existing.status = 'Confirmed fraud';
+        }
+      }
     }
-    return blacklistEntries.slice(0, 4).map((b) => ({
-      target: b.target,
-      reason: b.reports[0]?.reason || 'Flagged for fraudulent recruitment activity.',
-      date: b.lastUpdated.slice(0, 10),
-      status: b.status === 'Verified Fraud' ? 'Confirmed fraud' : 'Under review',
-    }));
+
+    for (const b of blacklistEntries) {
+      const key = b.target.trim().toLowerCase();
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.reportCount = Math.max(existing.reportCount, b.reportCount);
+        if (b.status === 'Verified Fraud') {
+          existing.status = 'Confirmed fraud';
+        }
+      } else {
+        grouped.set(key, {
+          target: b.target,
+          reason: b.reports[0]?.reason || 'Flagged for fraudulent recruitment activity.',
+          date: b.lastUpdated.slice(0, 10),
+          reportCount: b.reportCount,
+          status: b.status === 'Verified Fraud' ? 'Confirmed fraud' : 'Under review',
+        });
+      }
+    }
+
+    return Array.from(grouped.values()).slice(0, 4);
   }, [blacklistEntries, fraudReports]);
 
   return (
@@ -79,36 +140,43 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           </div>
 
-          {/* Right Column: Static Example Result */}
+          {/* Right Column: Live Engine Example Result */}
           <div className="hero-right">
             <div className="example-panel" aria-label="Example verification result">
               <div className="example-tag">Example</div>
               <div className="example-header">
                 <div className="example-target-info">
-                  <span className="example-company">Claimed employer: Google</span>
-                  <span className="example-sender">Sender: <code>hr@g00gle-hr.com</code></span>
+                  <span className="example-company">Claimed employer: {exampleData.meta.company || 'Google'}</span>
+                  <span className="example-sender">
+                    Sender: <code>{exampleData.meta.recruiterEmail || 'hr@g00gle-hr.com'}</code>
+                  </span>
                 </div>
                 <div className="example-verdict-box status-red">
-                  <span className="verdict-label">High risk</span>
-                  <span className="verdict-score">Score: 55 / 100</span>
+                  <span className="verdict-label">
+                    {exampleData.result.verdict === 'High Risk' ? 'High risk' : exampleData.verdictInfo.label}
+                  </span>
+                  <span className="verdict-score">Score: {exampleData.result.trustScore} / 100</span>
                 </div>
               </div>
 
               <div className="example-divider" />
 
               <div className="example-findings">
-                <div className="example-finding-row finding-concern">
-                  <span className="bullet-indicator concern-bullet">✕</span>
-                  <span className="finding-text">The sender&apos;s domain imitates google.com</span>
-                </div>
-                <div className="example-finding-row finding-fine">
-                  <span className="bullet-indicator fine-bullet">✓</span>
-                  <span className="finding-text">Salary is within the normal range</span>
-                </div>
-                <div className="example-finding-row finding-fine">
-                  <span className="bullet-indicator fine-bullet">✓</span>
-                  <span className="finding-text">All standard clauses are present</span>
-                </div>
+                {exampleData.result.findings.slice(0, 3).map((finding, idx) => {
+                  const isConcern = finding.pointsDeducted > 0;
+                  const copy = getRuleCopy(finding.ruleId);
+                  return (
+                    <div
+                      key={`${finding.ruleId}-${idx}`}
+                      className={`example-finding-row ${isConcern ? 'finding-concern' : 'finding-fine'}`}
+                    >
+                      <span className={`bullet-indicator ${isConcern ? 'concern-bullet' : 'fine-bullet'}`}>
+                        {isConcern ? '✕' : '✓'}
+                      </span>
+                      <span className="finding-text">{copy.title}</span>
+                    </div>
+                  );
+                })}
               </div>
 
               <p className="example-caption">
@@ -225,7 +293,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {recentScams.map((scam, i) => (
                 <tr key={i}>
                   <td>
-                    <code>{scam.target}</code>
+                    <code>{scam.target}</code>{' '}
+                    <span className="text-muted text-sm">
+                      ({scam.reportCount} {scam.reportCount === 1 ? 'report' : 'reports'})
+                    </span>
                   </td>
                   <td>{scam.reason}</td>
                   <td>{scam.date}</td>
@@ -251,8 +322,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           Privacy and limits
         </h2>
         <p className="editorial-prose">
-          Your files are hashed in your browser using standard cryptography. Only the cryptographic fingerprint
-          is retained, so your raw letter text is never uploaded to any server. HireProof gives an independent risk
+          Your letter is checked in your browser and never sent to a server. Only a cryptographic fingerprint (SHA-256)
+          and the extracted details are kept—your raw letter text is never stored. HireProof gives an independent risk
           signal based on known patterns and public data, not a legal verdict.
         </p>
       </section>
@@ -264,12 +335,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </h2>
         <div className="editorial-faq-list">
           <details className="editorial-details">
-            <summary className="editorial-summary">How can you check an offer without reading it?</summary>
+            <summary className="editorial-summary">Does HireProof read my letter?</summary>
             <div className="details-content">
               <p>
-                All parsing, domain matching, and text analysis happen directly in your web browser. Only a
-                deterministic cryptographic fingerprint (SHA-256) is generated to identify duplicates and check against
-                public fraud databases. Your actual offer letter never leaves your machine.
+                Yes—HireProof reads your letter locally inside your web browser to check the sender email, salary,
+                and legal clauses. Your raw letter text is never uploaded or stored; only a deterministic SHA-256
+                fingerprint and the extracted details are kept.
               </p>
             </div>
           </details>

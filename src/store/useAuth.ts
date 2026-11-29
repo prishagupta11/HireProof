@@ -154,7 +154,7 @@ export function useAuth() {
           let company: string | undefined = undefined;
           let accountType: AccountType = 'candidate';
 
-          if (domain && !FREE_EMAIL_DOMAINS.has(domain)) {
+          if (fbUser.emailVerified === true && domain && !FREE_EMAIL_DOMAINS.has(domain)) {
             for (const [comp, domains] of Object.entries(OFFICIAL_DOMAINS)) {
               if (domains.includes(domain)) {
                 company = comp;
@@ -283,8 +283,8 @@ export function useAuth() {
     let company: string | undefined = undefined;
     let accountType: AccountType = 'candidate';
 
-    // Corporate domain detection
-    if (domain && !FREE_EMAIL_DOMAINS.has(domain)) {
+    // Corporate domain detection (requires verified email from Google)
+    if (fbUser.emailVerified === true && domain && !FREE_EMAIL_DOMAINS.has(domain)) {
       for (const [comp, domains] of Object.entries(OFFICIAL_DOMAINS)) {
         if (domains.includes(domain)) {
           company = comp;

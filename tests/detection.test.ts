@@ -41,7 +41,6 @@ describe('Verification & Fraud Detection Engine', () => {
         {
           id: 'offer-1',
           candidateName: 'Existing Candidate',
-          rawText: DEMO_RAW_TEXTS.genuineGoogle,
           offerHash: hash,
           fileType: 'text',
           metadata: {
@@ -131,16 +130,7 @@ describe('Verification & Fraud Detection Engine', () => {
       {
         rawText: DEMO_RAW_TEXTS.freemailAmazon,
         offerHash: 'random-unique-hash-002',
-        metadata: {
-          company: 'Amazon',
-          role: 'Backend Developer',
-          baseCtcLpa: 16,
-          bonusLpa: null,
-          recruiterEmail: 'amazon.hiring.team@gmail.com',
-          issueDate: '20/03/2026',
-          joiningDate: null,
-          confidence: {},
-        },
+        metadata: extractMetadata(DEMO_RAW_TEXTS.freemailAmazon),
       },
       emptyContext
     );
@@ -254,7 +244,7 @@ describe('Verification & Fraud Detection Engine', () => {
 
     const resFraud = runVerification(
       {
-        rawText: DEMO_RAW_TEXTS.genuineGoogle,
+        rawText: DEMO_RAW_TEXTS.genuineGoogle.replace('recruitment@google.com', 'scam@phishing-recruiters.com'),
         offerHash: 'random-unique-hash-006',
         metadata: {
           company: 'Google',
@@ -274,7 +264,7 @@ describe('Verification & Fraud Detection Engine', () => {
 
     const resReview = runVerification(
       {
-        rawText: DEMO_RAW_TEXTS.genuineGoogle,
+        rawText: DEMO_RAW_TEXTS.genuineGoogle.replace('recruitment@google.com', 'suspicious@startup-hr.com'),
         offerHash: 'random-unique-hash-007',
         metadata: {
           company: 'Google',
@@ -362,7 +352,6 @@ describe('Verification & Fraud Detection Engine', () => {
     const existingDraft: OfferItem = {
       id: draftId,
       candidateName: 'Test Candidate',
-      rawText,
       offerHash: hash,
       fileType: 'text',
       metadata: extractMetadata(rawText),

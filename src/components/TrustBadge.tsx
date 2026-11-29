@@ -8,7 +8,13 @@ import React from 'react';
 import type { Verdict } from '../types';
 import { CheckIcon, AlertTriangleIcon, AlertCircleIcon, LockIcon } from './Icons';
 
-export type BadgeStatus = Verdict | 'Verified Fraud' | 'Under Review' | 'Tampered' | 'Signed';
+export type BadgeStatus =
+  | Verdict
+  | 'Verified Fraud'
+  | 'Under Review'
+  | 'Tampered'
+  | 'Signed'
+  | 'Sample Signed';
 
 interface TrustBadgeProps {
   status: BadgeStatus;
@@ -75,11 +81,18 @@ const BADGE_CONFIG: Record<BadgeStatus, BadgeConfig> = {
     icon: (s) => <AlertCircleIcon size={s} />,
   },
   Signed: {
-    label: 'Digitally signed',
+    label: 'Confirmed by the company',
     bg: '#eff6ff',
     text: '#1e40af',
     border: '#93c5fd',
     icon: (s) => <LockIcon size={s} />,
+  },
+  'Sample Signed': {
+    label: 'Sample signature (not company-verified)',
+    bg: '#fef3c7',
+    text: '#854d0e',
+    border: '#f59e0b',
+    icon: (s) => <AlertTriangleIcon size={s} />,
   },
 };
 

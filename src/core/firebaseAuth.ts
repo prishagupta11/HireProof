@@ -21,12 +21,12 @@ import {
 } from 'firebase/auth';
 
 export const FIREBASE_CONFIG = {
-  projectId: 'hireproof-2026',
-  appId: '1:523114367994:web:1a03b6c43756be98c9f243',
-  storageBucket: 'hireproof-2026.firebasestorage.app',
-  apiKey: 'AIzaSyAi819veMZJzQUPYoWIp8A6BiIu0qLw4Vk',
-  authDomain: 'hireproof-2026.firebaseapp.com',
-  messagingSenderId: '523114367994',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || '',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '',
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
 };
 
 // Singleton Firebase instances with safe browser/SSR guard

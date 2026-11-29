@@ -6,8 +6,7 @@
 
 import React, { useState, useMemo, useCallback } from 'react';
 import type { ConsentSettings, ExpiringLink, OfferItem } from '../types';
-import { encodeCrossBrowserPayload } from '../core/consent';
-import { filterOfferForSharing } from '../utils/consentFilter';
+import { encodeCrossBrowserPayload, filterOfferForSharing } from '../core/consent';
 import { TrustBadge } from './TrustBadge';
 import { LockIcon, ShieldIcon, CopyIcon, CheckIcon } from './Icons';
 

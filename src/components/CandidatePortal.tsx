@@ -19,7 +19,7 @@ import type {
 import { sha256Hex, normalizeOfferText } from '../core/hash';
 import { extractMetadata, resolveCandidateName } from '../core/extractMetadata';
 import { cleanOfferText, MAX_OFFER_TEXT_LENGTH } from '../core/sanitize';
-import { runVerification, getLeadingVerdictSentence } from '../utils/offerVerifier';
+import { runVerification, getLeadingVerdictSentence } from '../core/detection';
 import { DEFAULT_CONSENT_SETTINGS } from '../core/consent';
 import { generateOfferReference } from '../core/reference';
 import { getRuleCopy, getVerdictDisplay } from '../core/ruleCopy';
@@ -112,7 +112,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
       setVerificationResult(selectedOfferToView.verificationResult);
       setOfferReference(selectedOfferToView.reference || generateOfferReference());
       setDraftId(selectedOfferToView.id);
-      setRawText(selectedOfferToView.rawText);
+      setRawText('');
       setCompany(selectedOfferToView.metadata.company || '');
       setRole(selectedOfferToView.metadata.role || '');
       setCandidateName(
@@ -294,8 +294,14 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
 
   // Run the verification engine and transition to State 3
   const handleRunVerification = async () => {
-    if (!rawText.trim() && !offerHash) return;
+    if (!rawText.trim()) {
+      setFileError(
+        'Please paste the offer letter text before verifying. Document hashing alone cannot inspect sender, salary, or clauses.'
+      );
+      return;
+    }
 
+    setFileError('');
     setIsProcessing(true);
     try {
       const parsedBase = baseCtcLpa ? parseFloat(baseCtcLpa) : null;
@@ -336,7 +342,6 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
         id: draftId,
         reference: offerReference,
         candidateName: resolveCandidateName(candidateName, userDisplayName),
-        rawText,
         offerHash: effectiveHash,
         fileType,
         fileName: fileName || (fileType === 'pdf' ? 'Uploaded_Document.pdf' : 'Pasted_Offer.txt'),
@@ -437,6 +442,18 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
               </div>
             </div>
           </div>
+
+          {verificationResult.findings.some((f) => f.ruleId === 'FIELD_EDITED') && (
+            <div className="alert alert-info" role="status">
+              <span>
+                {verificationResult.findings.some(
+                  (f) => f.ruleId === 'FIELD_EDITED' && f.message.includes('sender email')
+                )
+                  ? 'You changed the sender email. We still checked the one in the letter.'
+                  : 'You changed one or more extracted details. We still checked the values in the letter.'}
+              </span>
+            </div>
+          )}
 
           {/* Reference code and SHA-256 fingerprint identifiers */}
           <div className="identifiers-strip">
@@ -586,7 +603,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
               Paste your offer letter
             </h1>
             <p className="check-privacy-note">
-              Your letter is checked locally in your browser. Raw text is never sent to a server.
+              Your letter is checked locally in your browser. Raw text is never sent to a server or stored—only a SHA-256 fingerprint and extracted details are saved.
             </p>
           </div>
 

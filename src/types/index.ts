@@ -153,6 +153,7 @@ export interface HrApproval {
   approvedAt: string;
   signature: string;
   publicKeyJwk: JsonWebKey;
+  isSampleSignature?: boolean;
 }
 
 export interface OfferDiscrepancy {
@@ -167,7 +168,6 @@ export interface OfferItem {
   reference?: string;
   ownerId?: string;
   candidateName: string;
-  rawText: string;
   offerHash: string;
   fileType: 'text' | 'pdf';
   fileName?: string;

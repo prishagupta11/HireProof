@@ -35,21 +35,18 @@ describe('HireProof Integration Test (React Testing Library)', () => {
     expect(screen.getByRole('button', { name: /Check my offer letter/i })).toBeDefined();
     expect(screen.getByRole('button', { name: /I'm an HR professional verifying an offer/i })).toBeDefined();
 
-    // 3. Static Example Result panel is present and labeled "Example"
+    // 3. Engine-derived Example Result panel is present and labeled "Example"
     expect(screen.getByText(/^Example$/i)).toBeDefined();
     expect(screen.getByText(/hr@g00gle-hr.com/i)).toBeDefined();
     expect(screen.getAllByText(/High risk/i).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Score: 55 \/ 100/i)).toBeDefined();
-    expect(screen.getByText(/The sender's domain imitates google\.com/i)).toBeDefined();
-    expect(screen.getByText(/Salary is within the normal range/i)).toBeDefined();
-    expect(screen.getByText(/All standard clauses are present/i)).toBeDefined();
+    expect(screen.getByText(/Score: 39 \/ 100/i)).toBeDefined();
 
     // 4. Recently confirmed scams table renders
     expect(screen.getByRole('heading', { name: /Recently confirmed scams/i })).toBeDefined();
     expect(screen.getByRole('table', { name: /Recently confirmed scams/i })).toBeDefined();
 
-    // 5. Native FAQ questions render with exact wording
-    expect(screen.getByText(/How can you check an offer without reading it\?/i)).toBeDefined();
+    // 5. Native FAQ questions render with honest wording
+    expect(screen.getByText(/Does HireProof read my letter\?/i)).toBeDefined();
     expect(screen.getByText(/What does the score mean\?/i)).toBeDefined();
     expect(screen.getByText(/Can a fake offer pass\?/i)).toBeDefined();
     expect(screen.getByText(/What if my recruiter uses a personal email\?/i)).toBeDefined();
@@ -66,7 +63,7 @@ describe('HireProof Integration Test (React Testing Library)', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { level: 1, name: /Paste your offer letter/i })).toBeDefined();
       expect(
-        screen.getByText(/Your letter is checked locally in your browser\. Raw text is never sent to a server\./i)
+        screen.getByText(/Your letter is checked locally in your browser\. Raw text is never sent to a server/i)
       ).toBeDefined();
     });
 

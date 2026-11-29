@@ -110,11 +110,12 @@ export async function verifySignature(
  * @returns Tamper audit result.
  */
 export async function verifyOfferIntegrity(
-  offer: OfferItem
+  offer: OfferItem,
+  rawText?: string
 ): Promise<{ isTampered: boolean; reason?: string }> {
-  // 1. Recompute SHA-256 from normalized raw text (if text) or verify hash
-  if (offer.fileType === 'text') {
-    const recomputedHash = await sha256Hex(normalizeOfferText(offer.rawText));
+  // 1. Recompute SHA-256 from normalized raw text if provided
+  if (offer.fileType === 'text' && typeof rawText === 'string' && rawText.length > 0) {
+    const recomputedHash = await sha256Hex(normalizeOfferText(rawText));
     if (recomputedHash !== offer.offerHash) {
       return {
         isTampered: true,

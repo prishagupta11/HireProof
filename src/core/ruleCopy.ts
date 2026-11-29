@@ -108,6 +108,12 @@ export const RULE_COPY: Record<string, RuleCopyEntry> = {
     explanation: 'The overall trust score was capped because one or more serious security concerns were identified.',
     nextStep: 'Review the high-priority concerns listed below before taking any further steps.',
   },
+  FIELD_EDITED: {
+    title: 'Form field differed from the offer letter',
+    explanation:
+      'One or more details were edited in the form after extraction. HireProof still evaluated the original values found inside the letter.',
+    nextStep: 'Check the original letter text to confirm the sender email, company, and compensation.',
+  },
 };
 
 /**

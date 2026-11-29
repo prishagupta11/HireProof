@@ -24,7 +24,7 @@ export interface HrVerifierProps {
   currentRole?: Role;
   onApproveAndSign: (
     offerId: string,
-    hrIdentity: { id?: string; fullName: string; company?: string } | string
+    hrIdentity: { id?: string; fullName: string; company?: string; isSample?: boolean } | string
   ) => Promise<void>;
   onFlagDiscrepancy: (
     offerId: string,
@@ -165,6 +165,7 @@ export const HrVerifier: React.FC<HrVerifierProps> = ({
         id: hrId,
         fullName: hrName,
         company: hrCompany,
+        isSample: Boolean(currentUser?.isSample),
       });
       setActionNotice('Offer approved and digitally signed.');
       const updated = offers.find((o) => o.id === selectedOffer.id);
@@ -410,9 +411,15 @@ export const HrVerifier: React.FC<HrVerifierProps> = ({
               {selectedOffer.hrApproval ? (
                 <div className="approval-badge-box">
                   <div className="signature-info-row">
-                    <TrustBadge status="Signed" size="small" />
+                    <TrustBadge
+                      status={selectedOffer.hrApproval.isSampleSignature ? 'Sample Signed' : 'Signed'}
+                      size="small"
+                    />
                     <span className="approved-by-text">
-                      Approved by: <strong>{selectedOffer.hrApproval.approvedBy}</strong>
+                      {selectedOffer.hrApproval.isSampleSignature
+                        ? 'Sample approval by: '
+                        : 'Confirmed by the company: '}
+                      <strong>{selectedOffer.hrApproval.approvedBy}</strong>
                       {selectedOffer.hrApproval.approvedByCompany && (
                         <span> ({selectedOffer.hrApproval.approvedByCompany})</span>
                       )}

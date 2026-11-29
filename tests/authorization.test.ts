@@ -36,7 +36,6 @@ describe('Authorization & Permissions Matrix (src/core/rbac.ts)', () => {
     reference: 'HP-AAAA-1111',
     ownerId: 'candidate-user-1',
     candidateName: 'Candidate One',
-    rawText: 'Offer letter from Google...',
     offerHash: 'a'.repeat(64),
     fileType: 'text',
     metadata: {

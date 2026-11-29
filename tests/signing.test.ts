@@ -7,7 +7,7 @@ import {
   verifyOfferIntegrity,
 } from '../src/core/signing';
 import type { OfferItem } from '../src/types';
-import { INITIAL_OFFERS } from '../src/data/seed';
+import { INITIAL_OFFERS, DEMO_RAW_TEXTS } from '../src/data/seed';
 
 describe('Web Crypto ECDSA Digital Signatures & Tamper Auditing', () => {
   it('generates non-extractable ECDSA P-256 keypair and performs sign/verify roundtrip', async () => {
@@ -46,10 +46,12 @@ describe('Web Crypto ECDSA Digital Signatures & Tamper Auditing', () => {
   it('detects tampering when stored offer hash does not match computed hash of text', async () => {
     const offer: OfferItem = {
       ...INITIAL_OFFERS[0],
-      rawText: INITIAL_OFFERS[0].rawText + '\nUnauthorized addition: ₹50,000 joining bonus paid immediately.',
     };
 
-    const integrity = await verifyOfferIntegrity(offer);
+    const integrity = await verifyOfferIntegrity(
+      offer,
+      DEMO_RAW_TEXTS.genuineGoogle + '\nUnauthorized addition: ₹50,000 joining bonus paid immediately.'
+    );
     expect(integrity.isTampered).toBe(true);
     expect(integrity.reason).toContain('Cryptographic hash mismatch');
   });

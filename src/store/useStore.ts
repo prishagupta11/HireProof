@@ -84,11 +84,25 @@ function loadInitialState(): AppStoreState {
     if (rawOffers) {
       const parsed = JSON.parse(rawOffers);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        // Ensure all offers have a reference
-        savedOffers = parsed.map((o) => ({
-          ...o,
-          reference: o.reference || generateOfferReference(),
-        }));
+        let hadRawText = false;
+        // Migrate existing records by deleting any persisted rawText and ensuring references
+        savedOffers = parsed.map((o) => {
+          if (o && typeof o === 'object' && 'rawText' in o) {
+            hadRawText = true;
+            const { rawText: _removed, ...rest } = o as OfferItem & { rawText?: string };
+            return {
+              ...rest,
+              reference: rest.reference || generateOfferReference(),
+            };
+          }
+          return {
+            ...o,
+            reference: o.reference || generateOfferReference(),
+          };
+        });
+        if (hadRawText) {
+          safeStorageSet(STORAGE_KEYS.OFFERS, JSON.stringify(savedOffers));
+        }
       }
     }
 
@@ -184,10 +198,11 @@ export function useStore() {
       throw new Error(`Unauthorized: Role "${effectiveRole}" cannot upload offers.`);
     }
 
+    const { rawText: _dropped, ...cleanOffer } = offer as OfferItem & { rawText?: string };
     const offerToSave: OfferItem = {
-      ...offer,
-      reference: offer.reference || generateOfferReference(),
-      ownerId: user ? user.id : offer.ownerId,
+      ...cleanOffer,
+      reference: cleanOffer.reference || generateOfferReference(),
+      ownerId: user ? user.id : cleanOffer.ownerId,
     };
 
     const updated = [offerToSave, ...currentState.offers];
@@ -202,10 +217,11 @@ export function useStore() {
       throw new Error(`Unauthorized: Role "${effectiveRole}" cannot upload offers.`);
     }
 
+    const { rawText: _dropped, ...cleanOffer } = offer as OfferItem & { rawText?: string };
     const offerToSave: OfferItem = {
-      ...offer,
-      reference: offer.reference || generateOfferReference(),
-      ownerId: user ? user.id : offer.ownerId,
+      ...cleanOffer,
+      reference: cleanOffer.reference || generateOfferReference(),
+      ownerId: user ? user.id : cleanOffer.ownerId,
     };
 
     if (user && !canManageOffer(user, offerToSave, 'upload_offer')) {
@@ -278,10 +294,10 @@ export function useStore() {
 
   const approveAndSignOffer = useCallback(async (
     offerId: string,
-    hrIdentity: string | { id?: string; fullName: string; company?: string }
+    hrIdentity: string | { id?: string; fullName: string; company?: string; isSample?: boolean }
   ) => {
     const hrObj = typeof hrIdentity === 'string'
-      ? { fullName: hrIdentity, id: undefined, company: undefined }
+      ? { fullName: hrIdentity, id: undefined, company: undefined, isSample: false }
       : hrIdentity;
 
     const authUser: AuthContextUser | null = hrObj.company
@@ -324,6 +340,7 @@ export function useStore() {
             approvedAt: new Date().toISOString(),
             signature,
             publicKeyJwk: jwk!,
+            isSampleSignature: Boolean(hrObj.isSample),
           },
         };
       }

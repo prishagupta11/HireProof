@@ -6,6 +6,7 @@
  */
 
 import type { ConsentSettings, ExpiringLink, OfferItem, SharedOfferView } from '../types';
+import { resolveCandidateName } from './extractMetadata';
 
 export const DEFAULT_CONSENT_SETTINGS: ConsentSettings = {
   maskName: true,
@@ -248,5 +249,30 @@ export function resolveLink(
   return {
     valid: true,
     view,
+  };
+}
+
+/**
+ * Filters an OfferItem through the candidate's consent configuration,
+ * resolving the candidate display name only when name masking and benchmark-only
+ * mode are disabled.
+ */
+export function filterOfferForSharing(
+  offer: OfferItem,
+  consent: ConsentSettings,
+  userDisplayName?: string | null
+): SharedOfferView {
+  const baseView = buildSharedView(offer, consent);
+
+  if (baseView.isBenchmarkOnly || consent.maskName || baseView.candidateName === null) {
+    return baseView;
+  }
+
+  return {
+    ...baseView,
+    candidateName: resolveCandidateName(
+      offer.metadata?.candidateName || baseView.candidateName,
+      userDisplayName
+    ),
   };
 }
