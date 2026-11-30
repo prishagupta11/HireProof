@@ -5,8 +5,9 @@
  */
 
 import React, { useState, useMemo } from 'react';
-import type { BlacklistEntry, CompensationBenchmark, OfferItem, Role } from '../types';
-import { BENCHMARKS } from '../core/benchmarks';
+import type { AuthSession, BlacklistEntry, CompensationBenchmark, OfferItem, Role } from '../types';
+import { BENCHMARKS, aggregateKAnonymousBenchmarks } from '../core/benchmarks';
+import { maskPublicEmail } from '../core/blacklist';
 import { TrustBadge } from './TrustBadge';
 import { ReportForm } from './ReportForm';
 import { GlobeIcon, AlertCircleIcon, ShieldIcon } from './Icons';
@@ -15,12 +16,17 @@ export interface PublicLedgerProps {
   offers: OfferItem[];
   blacklistEntries: BlacklistEntry[];
   currentRole?: Role;
+  currentUser?: AuthSession | null;
   onSubmitReport: (data: {
     target: string;
     targetType: 'email' | 'company';
+    category: string;
     reason: string;
+    incidentDate: string;
     evidenceHash: string;
   }) => void;
+  onPostPublicReply?: (target: string, reply: { author: string; role: string; message: string }) => void;
+  onDisputeListing?: (target: string, actor: string, reason: string) => void;
 }
 
 type SortField = 'role' | 'refMedian' | 'liveMedian';
@@ -29,7 +35,10 @@ type SortOrder = 'asc' | 'desc';
 export const PublicLedger: React.FC<PublicLedgerProps> = ({
   offers,
   blacklistEntries,
+  currentUser = null,
   onSubmitReport,
+  onPostPublicReply,
+  onDisputeListing,
 }) => {
   const [activeTab, setActiveTab] = useState<'benchmarks' | 'blacklist'>('benchmarks');
   const [blacklistFilter, setBlacklistFilter] = useState<'All' | 'Verified Fraud' | 'Under Review'>('All');
@@ -38,6 +47,11 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
   const [sortField, setSortField] = useState<SortField>('role');
   const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
   const [isReportModalOpen, setIsReportModalOpen] = useState<boolean>(false);
+  const [dueProcessTarget, setDueProcessTarget] = useState<string | null>(null);
+  const [dueProcessMode, setDueProcessMode] = useState<'reply' | 'dispute'>('dispute');
+  const [dueProcessText, setDueProcessText] = useState<string>('');
+
+  const kAnonymousBands = useMemo(() => aggregateKAnonymousBenchmarks(offers), [offers]);
 
   // Derive aggregated salary statistics combining illustrative industry benchmarks + live verified offers
   const aggregatedBenchmarks = useMemo(() => {
@@ -115,14 +129,17 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
   // Filter blacklist entries by status and search keyword
   const filteredBlacklist = useMemo(() => {
     return blacklistEntries.filter((entry) => {
+      const isConfirmed = entry.status === 'Verified Fraud' || entry.status === 'Confirmed fraud';
       const matchesStatus =
         blacklistFilter === 'All' ||
-        (blacklistFilter === 'Verified Fraud' && entry.status === 'Verified Fraud') ||
-        (blacklistFilter === 'Under Review' && entry.status === 'Under Review');
+        (blacklistFilter === 'Verified Fraud' && isConfirmed) ||
+        (blacklistFilter === 'Under Review' && !isConfirmed && entry.status !== 'Dismissed');
 
       const cleanSearch = searchFilter.trim().toLowerCase();
+      const maskedTarget = maskPublicEmail(entry.target, entry.targetType).toLowerCase();
       const matchesSearch =
         !cleanSearch ||
+        maskedTarget.includes(cleanSearch) ||
         entry.target.toLowerCase().includes(cleanSearch) ||
         entry.evidenceHashes.some((h) => h.toLowerCase().includes(cleanSearch));
       return matchesStatus && matchesSearch;
@@ -262,16 +279,22 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
                         Range: ₹{b.minLpa} – ₹{b.maxLpa} LPA &bull; {b.sampleCount.toLocaleString()} reference samples
                       </div>
                     </td>
-                    <td>
-                      {b.liveCount >= 1 && b.liveMedian !== null ? (
+                  <td>
+                      {kAnonymousBands.filter((band) => band.role.toLowerCase() === b.role.toLowerCase()).length > 0 ? (
                         <div>
-                          <strong className="text-success">₹{b.liveMedian} LPA</strong>
-                          <span className="sample-count-pill live-pill">
-                            {`${b.liveCount} live offer${b.liveCount > 1 ? 's' : ''}`}
-                          </span>
+                          {kAnonymousBands
+                            .filter((band) => band.role.toLowerCase() === b.role.toLowerCase())
+                            .map((band) => (
+                              <div key={band.bandLabel}>
+                                <strong className="text-success">{band.bandLabel}</strong>
+                                <span className="sample-count-pill live-pill">
+                                  {band.contributorCount} contributors
+                                </span>
+                              </div>
+                            ))}
                         </div>
                       ) : (
-                        <span className="text-muted">—</span>
+                        <span className="text-muted">Requires &ge;5 contributors (2 LPA bands)</span>
                       )}
                     </td>
                   </tr>
@@ -348,10 +371,25 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
               </thead>
               <tbody>
                 {filteredBlacklist.length > 0 ? (
-                  filteredBlacklist.map((entry) => (
+                  filteredBlacklist.map((entry) => {
+                    const maskedTarget = maskPublicEmail(entry.target, entry.targetType);
+                    const isConfirmed =
+                      entry.status === 'Verified Fraud' || entry.status === 'Confirmed fraud';
+                    const displayStatus = isConfirmed ? 'Confirmed fraud' : 'Reported';
+                    const evidenceDesc =
+                      entry.reports[0]?.reason || 'Cryptographic evidence fingerprint logged.';
+                    return (
                     <tr key={entry.target}>
                       <td>
-                        <strong>{entry.target}</strong>
+                        <strong>{maskedTarget}</strong>
+                        <p className="text-muted text-sm" style={{ marginTop: '0.25rem' }}>
+                          {evidenceDesc}
+                        </p>
+                        {entry.publicReplies && entry.publicReplies.length > 0 && (
+                          <p className="text-sm" style={{ marginTop: '0.25rem' }}>
+                            <strong>Company reply:</strong> {entry.publicReplies[entry.publicReplies.length - 1].message}
+                          </p>
+                        )}
                       </td>
                       <td>
                         <span className="entity-type-tag">{entry.targetType}</span>
@@ -359,7 +397,37 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
                       <td>
                         <TrustBadge status={entry.status} size="small" />
                       </td>
-                      <td>{entry.reportCount} confirmed</td>
+                      <td>
+                        {entry.reportCount} {displayStatus.toLowerCase()}
+                        <div className="action-buttons-inline" style={{ marginTop: '0.35rem' }}>
+                          {onDisputeListing && (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() => {
+                                setDueProcessTarget(entry.target);
+                                setDueProcessMode('dispute');
+                                setDueProcessText('');
+                              }}
+                            >
+                              Dispute this listing
+                            </button>
+                          )}
+                          {onPostPublicReply && (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() => {
+                                setDueProcessTarget(entry.target);
+                                setDueProcessMode('reply');
+                                setDueProcessText('');
+                              }}
+                            >
+                              Public reply
+                            </button>
+                          )}
+                        </div>
+                      </td>
                       <td>
                         {entry.evidenceHashes.map((h, i) => (
                           <span
@@ -395,7 +463,8 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 ) : (
                   <tr>
                     <td colSpan={6} className="text-center text-muted">
@@ -409,10 +478,79 @@ export const PublicLedger: React.FC<PublicLedgerProps> = ({
         </section>
       )}
 
+      {/* Due Process Modal (Dispute / Public Reply) */}
+      {dueProcessTarget && (
+        <div className="modal-backdrop" onClick={() => setDueProcessTarget(null)} role="presentation">
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="due-process-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h3 id="due-process-title">
+                {dueProcessMode === 'dispute' ? 'Dispute this listing' : 'Post public reply'}
+              </h3>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={() => setDueProcessTarget(null)}
+                aria-label="Close dialog"
+              >
+                ✕
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!dueProcessText.trim()) return;
+                const actor = currentUser?.user.fullName || 'Community Member';
+                if (dueProcessMode === 'dispute' && onDisputeListing) {
+                  onDisputeListing(dueProcessTarget, actor, dueProcessText.trim());
+                } else if (dueProcessMode === 'reply' && onPostPublicReply) {
+                  onPostPublicReply(dueProcessTarget, {
+                    author: actor,
+                    role: currentUser?.user.company || currentUser?.user.email || 'Representative',
+                    message: dueProcessText.trim(),
+                  });
+                }
+                setDueProcessTarget(null);
+              }}
+              className="report-form"
+            >
+              <div className="form-group">
+                <label htmlFor="due-process-input">
+                  {dueProcessMode === 'dispute'
+                    ? 'Reason for dispute (returns listing to Under review)'
+                    : 'Official response from listed company or recruiter domain'}
+                </label>
+                <textarea
+                  id="due-process-input"
+                  value={dueProcessText}
+                  onChange={(e) => setDueProcessText(e.target.value)}
+                  rows={3}
+                  required
+                />
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="btn-secondary" onClick={() => setDueProcessTarget(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn-primary">
+                  Submit
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Fraud Report Modal */}
       <ReportForm
         isOpen={isReportModalOpen}
         onClose={() => setIsReportModalOpen(false)}
+        isAuthenticated={Boolean(currentUser?.user.id)}
         onSubmitReport={onSubmitReport}
       />
     </div>

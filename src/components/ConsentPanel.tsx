@@ -6,7 +6,7 @@
 
 import React, { useState, useMemo, useCallback } from 'react';
 import type { ConsentSettings, ExpiringLink, OfferItem } from '../types';
-import { encodeCrossBrowserPayload, filterOfferForSharing } from '../core/consent';
+import { filterOfferForSharing } from '../core/consent';
 import { TrustBadge } from './TrustBadge';
 import { LockIcon, ShieldIcon, CopyIcon, CheckIcon } from './Icons';
 
@@ -59,9 +59,8 @@ export const ConsentPanel: React.FC<ConsentPanelProps> = ({
 
   const fullShareUrl = useMemo(() => {
     if (!createdLink) return '';
-    const hashPayload = encodeCrossBrowserPayload(offer.id, sharedView, createdLink.expiresAt);
-    return `${window.location.origin}${window.location.pathname}?verify_token=${createdLink.token}#verify=${hashPayload}`;
-  }, [createdLink, offer.id, sharedView]);
+    return `${window.location.origin}${window.location.pathname}?verify_token=${createdLink.token}`;
+  }, [createdLink]);
 
   const copyLinkUrl = () => {
     if (!fullShareUrl) return;

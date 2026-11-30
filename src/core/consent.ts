@@ -233,6 +233,10 @@ export function resolveLink(
     return { valid: false, reason: 'Invalid or unknown verification token.' };
   }
 
+  if (link.revoked) {
+    return { valid: false, reason: 'This verification link has been revoked by the owner.' };
+  }
+
   const expiryTime = new Date(link.expiresAt).getTime();
   if (expiryTime <= now) {
     return { valid: false, reason: 'Verification link has expired.' };
@@ -250,6 +254,20 @@ export function resolveLink(
     valid: true,
     view,
   };
+}
+
+/**
+ * Marks an expiring link record as revoked by its owner.
+ */
+export function revokeExpiringLink(
+  linkId: string,
+  links: ExpiringLink[],
+  now = Date.now()
+): ExpiringLink[] {
+  const revokedAt = new Date(now).toISOString();
+  return links.map((l) =>
+    l.id === linkId ? { ...l, revoked: true, revokedAt } : l
+  );
 }
 
 /**

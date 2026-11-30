@@ -3,9 +3,11 @@ import {
   buildSharedView,
   createExpiringLink,
   resolveLink,
+  revokeExpiringLink,
   encodeCrossBrowserPayload,
   resolveHashPayload,
 } from '../src/core/consent';
+import { aggregateKAnonymousBenchmarks } from '../src/core/benchmarks';
 import type { OfferItem, ConsentSettings } from '../src/types';
 import { INITIAL_OFFERS } from '../src/data/seed';
 
@@ -132,9 +134,38 @@ describe('Candidate Consent & Expiring Links', () => {
     expect(result.reason).toContain('expired');
   });
 
-  it('denies unknown or invalid token', () => {
-    const result = resolveLink('nonexistent-token-xyz', [], [baseOffer]);
-    expect(result.valid).toBe(false);
-    expect(result.reason).toContain('Invalid or unknown');
+  it('denies unknown or invalid token and revoked links', async () => {
+    const now = 1774000000000;
+    const link = await createExpiringLink(baseOffer.id, 24, now);
+
+    const forged = resolveLink('nonexistent-token-xyz', [link], [baseOffer], now + 1000);
+    expect(forged.valid).toBe(false);
+    expect(forged.reason).toContain('Invalid or unknown');
+
+    const revokedLinks = revokeExpiringLink(link.id, [link], now + 2000);
+    const revokedRes = resolveLink(link.token, revokedLinks, [baseOffer], now + 3000);
+    expect(revokedRes.valid).toBe(false);
+    expect(revokedRes.reason).toContain('revoked');
+  });
+
+  it('enforces k-anonymity (>= 5 consenting contributors) and 2-LPA-wide bands for public benchmarks', () => {
+    const makeOffer = (i: number, ctc: number): OfferItem => ({
+      ...baseOffer,
+      id: `k-anon-${i}`,
+      ownerId: `user-${i}`,
+      metadata: { ...baseOffer.metadata, role: 'Software Engineer', baseCtcLpa: ctc, currency: 'INR' },
+      consent: { ...baseOffer.consent, benchmarkOnly: true },
+    });
+
+    // 4 contributors in 16-18 LPA band -> hidden (< 5)
+    const fourOffers = [16.2, 16.5, 17.1, 17.8].map((c, idx) => makeOffer(idx, c));
+    expect(aggregateKAnonymousBenchmarks(fourOffers).length).toBe(0);
+
+    // 5th contributor -> band ₹16–₹18 LPA appears
+    const fiveOffers = [...fourOffers, makeOffer(4, 17.0)];
+    const bands = aggregateKAnonymousBenchmarks(fiveOffers);
+    expect(bands.length).toBe(1);
+    expect(bands[0].bandLabel).toBe('₹16–₹18 LPA');
+    expect(bands[0].contributorCount).toBe(5);
   });
 });

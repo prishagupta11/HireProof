@@ -5,12 +5,14 @@
  */
 
 import React, { useState } from 'react';
-import type { OfferItem } from '../types';
+import type { ExpiringLink, OfferItem } from '../types';
 import { TrustBadge } from './TrustBadge';
 import { CopyIcon, CheckIcon, TrashIcon, ShieldIcon } from './Icons';
 
 interface CandidateMyOffersProps {
   offers: OfferItem[];
+  expiringLinks?: ExpiringLink[];
+  onRevokeLink?: (linkId: string) => void;
   onViewOffer: (offer: OfferItem) => void;
   onDeleteOffer: (offerId: string) => void;
   onStartNewVerification: () => void;
@@ -18,6 +20,8 @@ interface CandidateMyOffersProps {
 
 export const CandidateMyOffers: React.FC<CandidateMyOffersProps> = ({
   offers,
+  expiringLinks = [],
+  onRevokeLink,
   onViewOffer,
   onDeleteOffer,
   onStartNewVerification,
@@ -130,6 +134,24 @@ export const CandidateMyOffers: React.FC<CandidateMyOffersProps> = ({
                       >
                         View result
                       </button>
+                      {onRevokeLink &&
+                        expiringLinks
+                          .filter(
+                            (l) =>
+                              l.offerId === offer.id &&
+                              !l.revoked &&
+                              new Date(l.expiresAt).getTime() > Date.now()
+                          )
+                          .map((activeLink) => (
+                            <button
+                              key={activeLink.id}
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() => onRevokeLink(activeLink.id)}
+                            >
+                              Revoke link
+                            </button>
+                          ))}
                       <button
                         type="button"
                         className="btn-danger-outline btn-sm"

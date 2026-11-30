@@ -79,12 +79,14 @@ flowchart TD
    - **Intake:** Candidates paste offer text or upload a `.txt`/`.pdf` file. HireProof reads the letter locally in your browser—raw text never leaves your device and is **never stored** in `localStorage`. Only the SHA-256 fingerprint, extracted metadata, verdict, score, findings, and consent settings are persisted.
    - **Metadata Extraction:** `extractMetadata()` parses company, role, CTC, recruiter email, dates, and `candidateName` (falling back to the logged-in user's `displayName` or `"Candidate"`).
    - **Explainable Results:** Displays the trust score (0–100), `HP-XXXX-XXXX` reference code, SHA-256 fingerprint, grouped findings (*"What worries us"* / *"What looks fine"*), and next-step guidance.
-2. **Granular Consent & Privacy Sharing (`ConsentPanel` & `src/core/consent.ts`):**
-   - Candidates toggle **Mask Candidate Name**, **Mask Joining Date**, or **Benchmark-Only Mode** with a live *"What others will see"* preview, and generate 128-bit expiring verification links (`#verify=...`).
+2. **Granular Consent & Privacy Sharing (`ConsentPanel`, `CandidateMyOffers` & `src/core/consent.ts`):**
+   - Candidates toggle **Mask Candidate Name**, **Mask Joining Date**, or **Benchmark-Only Mode** with a live *"What others will see"* preview, and generate **opaque 128-bit expiring verification links** (`?verify_token=...`) resolved by lookup against stored link records (never decoded from URL parameters). Owners can **Revoke link** anytime from **My verified offers**.
+   - Public salary benchmarks enforce **k-anonymity** (`>= 5` consenting contributors per role in **2-LPA-wide bands**) via `aggregateKAnonymousBenchmarks()`.
 3. **HR Verifier Flow (`/hr`):**
    - Corporate HR verifiers authenticate with a company-bound domain (`OFFICIAL_DOMAINS`) or Google Sign-In (`emailVerified === true` required before granting HR privileges), inspect company-scoped offers, verify document integrity, and sign authentic offers using Web Crypto **ECDSA P-256** non-exportable keys (`src/core/signing.ts`). Sample HR sessions cannot produce company-verified signatures—their approvals are labeled *"Sample signature (not company-verified)"* and excluded from *"Confirmed by the company"*.
 4. **Public Transparency Ledger & Fraud Blacklist (`/reports` & `src/core/blacklist.ts`):**
-   - Displays anonymized compensation benchmarks alongside the Community Fraud Blacklist. Submitting a fraud report requires a valid **64-character hexadecimal SHA-256 evidence fingerprint** (`EVIDENCE_HASH_REGEX`), rejects duplicate evidence submissions, and escalates entities with >= 3 distinct evidenced reports to `Verified Fraud`.
+   - Fraud reporting requires a signed-in account, enforces **1 report per account per target** and **max 3 reports per hour per account**, requires target, category, `<= 500`-char description, incident date, and a validated non-placeholder SHA-256 evidence fingerprint.
+   - **Due-Process Status Workflow (`Reported` -> `Under review` -> `Confirmed fraud` | `Dismissed`):** Confirmation requires >= 2 independent reporter accounts (with accounts < 24h old weighted at `0.5`) **and** either moderator confirmation or the named company's verified HR stating *"We did not issue this"*. Listed companies/domains can post public replies, and anyone can submit *"Dispute this listing"* to return an entry to `Under review`. Individual recruiter emails are masked (`h***@domain.com`) while full company domains remain visible.
 
 ---
 

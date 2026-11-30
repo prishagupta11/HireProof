@@ -9,6 +9,7 @@ import type { BlacklistEntry, FraudReport } from '../types';
 import { runVerification } from '../core/detection';
 import { extractMetadata } from '../core/extractMetadata';
 import { getRuleCopy, getVerdictDisplay } from '../core/ruleCopy';
+import { maskPublicEmail } from '../core/blacklist';
 import { DEMO_RAW_TEXTS, OFFICIAL_DOMAINS } from '../data/seed';
 
 export interface LandingPageProps {
@@ -65,14 +66,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       const key = r.target.trim().toLowerCase();
       const date = r.timestamp.slice(0, 10);
       const existing = grouped.get(key);
-      const isConfirmed = r.status === 'Verified Fraud';
+      const isConfirmed = r.status === 'Verified Fraud' || r.status === 'Confirmed fraud';
       if (!existing) {
         grouped.set(key, {
-          target: r.target,
+          target: maskPublicEmail(r.target, r.targetType),
           reason: r.reason,
           date,
           reportCount: 1,
-          status: isConfirmed ? 'Confirmed fraud' : 'Under review',
+          status: isConfirmed ? 'Confirmed fraud' : 'Reported',
         });
       } else {
         existing.reportCount += 1;
@@ -89,18 +90,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     for (const b of blacklistEntries) {
       const key = b.target.trim().toLowerCase();
       const existing = grouped.get(key);
+      const isConfirmed = b.status === 'Verified Fraud' || b.status === 'Confirmed fraud';
       if (existing) {
         existing.reportCount = Math.max(existing.reportCount, b.reportCount);
-        if (b.status === 'Verified Fraud') {
+        if (isConfirmed) {
           existing.status = 'Confirmed fraud';
         }
       } else {
         grouped.set(key, {
-          target: b.target,
+          target: maskPublicEmail(b.target, b.targetType),
           reason: b.reports[0]?.reason || 'Flagged for fraudulent recruitment activity.',
           date: b.lastUpdated.slice(0, 10),
           reportCount: b.reportCount,
-          status: b.status === 'Verified Fraud' ? 'Confirmed fraud' : 'Under review',
+          status: isConfirmed ? 'Confirmed fraud' : 'Reported',
         });
       }
     }

@@ -25,6 +25,7 @@ export interface AuthSession {
     email: string;
     accountType: AccountType;
     company?: string;
+    createdAt?: string;
     photoURL?: string;
     isGoogle?: boolean;
     isGuest?: boolean;
@@ -112,26 +113,58 @@ export interface ExpiringLink {
   token: string;
   createdAt: string;
   expiresAt: string;
+  revoked?: boolean;
+  revokedAt?: string;
+}
+
+export type BlacklistStatus =
+  | 'Reported'
+  | 'Under review'
+  | 'Confirmed fraud'
+  | 'Dismissed'
+  | 'Verified Fraud'
+  | 'Under Review';
+
+export interface BlacklistStatusEvent {
+  status: BlacklistStatus;
+  actor: string;
+  timestamp: string;
+  reason: string;
+}
+
+export interface PublicReply {
+  id: string;
+  author: string;
+  role: string;
+  message: string;
+  timestamp: string;
 }
 
 export interface FraudReport {
   id: string;
   target: string;
   targetType: 'email' | 'company';
+  category?: string;
   reason: string;
+  incidentDate?: string;
   evidenceHash: string;
+  reporterId?: string;
   reporterRole: Role;
+  reporterAccountCreatedAt?: string;
+  weight?: number;
   timestamp: string;
-  status: 'Under Review' | 'Verified Fraud';
+  status: BlacklistStatus;
 }
 
 export interface BlacklistEntry {
   target: string;
   targetType: 'email' | 'company';
-  status: 'Under Review' | 'Verified Fraud';
+  status: BlacklistStatus;
   reportCount: number;
   evidenceHashes: string[];
   reports: FraudReport[];
+  statusHistory?: BlacklistStatusEvent[];
+  publicReplies?: PublicReply[];
   ecosystemRisk: number;
   lastUpdated: string;
 }

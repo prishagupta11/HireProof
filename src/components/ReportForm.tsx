@@ -12,10 +12,13 @@ import { AlertCircleIcon, ShieldIcon } from './Icons';
 export interface ReportFormProps {
   isOpen: boolean;
   onClose: () => void;
+  isAuthenticated?: boolean;
   onSubmitReport: (data: {
     target: string;
     targetType: 'email' | 'company';
+    category: string;
     reason: string;
+    incidentDate: string;
     evidenceHash: string;
   }) => void;
   initialTarget?: string;
@@ -24,12 +27,15 @@ export interface ReportFormProps {
 export const ReportForm: React.FC<ReportFormProps> = ({
   isOpen,
   onClose,
+  isAuthenticated = false,
   onSubmitReport,
   initialTarget = '',
 }) => {
   const [target, setTarget] = useState<string>(initialTarget);
   const [targetType, setTargetType] = useState<'email' | 'company'>('email');
+  const [category, setCategory] = useState<string>('Advance fee / deposit');
   const [reason, setReason] = useState<string>('');
+  const [incidentDate, setIncidentDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [evidenceMode, setEvidenceMode] = useState<'file' | 'hash'>('file');
   const [evidenceHash, setEvidenceHash] = useState<string>('');
   const [fileName, setFileName] = useState<string>('');
@@ -106,18 +112,33 @@ export const ReportForm: React.FC<ReportFormProps> = ({
     e.preventDefault();
     setError('');
 
+    if (!isAuthenticated) {
+      setError('You must be signed in to submit a fraud report.');
+      return;
+    }
+
     if (!target.trim()) {
       setError('Please provide the recruiter email address or organization name.');
       return;
     }
 
-    if (!reason.trim() || reason.trim().length < 5) {
-      setError('Please provide an explanation of the fraud (minimum 5 characters).');
+    if (!reason.trim() || reason.trim().length < 10) {
+      setError('Please provide an explanation of the fraud (minimum 10 characters).');
+      return;
+    }
+
+    if (reason.trim().length > 500) {
+      setError('Description must be 500 characters or fewer.');
+      return;
+    }
+
+    if (!incidentDate.trim()) {
+      setError('Please provide the incident date.');
       return;
     }
 
     if (!isValidEvidenceHash(evidenceHash)) {
-      setError('Invalid evidence fingerprint: Must be a 64-character hexadecimal SHA-256 string.');
+      setError('Invalid evidence fingerprint: Must be a valid non-placeholder 64-character hexadecimal SHA-256 string.');
       return;
     }
 
@@ -125,7 +146,9 @@ export const ReportForm: React.FC<ReportFormProps> = ({
       onSubmitReport({
         target: target.trim(),
         targetType,
+        category,
         reason: reason.trim(),
+        incidentDate: incidentDate.trim(),
         evidenceHash: evidenceHash.trim().toLowerCase(),
       });
       onClose();
@@ -209,11 +232,38 @@ export const ReportForm: React.FC<ReportFormProps> = ({
           </div>
 
           <div className="form-group">
-            <label htmlFor="report-reason-input">Reason and details</label>
+            <label htmlFor="report-category">Category</label>
+            <select
+              id="report-category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+            >
+              <option value="Advance fee / deposit">Advance fee / security deposit</option>
+              <option value="Domain spoofing / impersonation">Domain spoofing / impersonation</option>
+              <option value="Forged offer letter">Forged offer letter</option>
+              <option value="Fake interview / phishing">Fake interview / phishing</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="report-incident-date">Incident date</label>
+            <input
+              id="report-incident-date"
+              type="date"
+              value={incidentDate}
+              onChange={(e) => setIncidentDate(e.target.value)}
+              required
+            />
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="report-reason-input">Description (max 500 characters)</label>
             <textarea
               id="report-reason-input"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
+              maxLength={500}
               placeholder="Describe the activity (e.g. advance fee request, fake interview, forged offer letter)..."
               rows={3}
               required

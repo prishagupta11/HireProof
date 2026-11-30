@@ -18,13 +18,21 @@ import type {
 } from '../types';
 import { can, canManageOffer, type AuthContextUser } from '../core/rbac';
 import { generateOfferReference } from '../core/reference';
-import { submitFraudReport, confirmFraudByHr } from '../core/blacklist';
+import {
+  submitFraudReport,
+  confirmFraudByHr,
+  addPublicReply,
+  disputeBlacklistListing,
+} from '../core/blacklist';
 import {
   generateSigningKeyPair,
   exportPublicKeyJwk,
   signOfferHash,
 } from '../core/signing';
-import { createExpiringLink as coreCreateExpiringLink } from '../core/consent';
+import {
+  createExpiringLink as coreCreateExpiringLink,
+  revokeExpiringLink as coreRevokeExpiringLink,
+} from '../core/consent';
 import {
   INITIAL_OFFERS,
   SEED_BLACKLIST_ENTRIES,
@@ -292,6 +300,21 @@ export function useStore() {
     return link;
   }, []);
 
+  const revokeLink = useCallback((linkId: string, user?: AuthContextUser | null) => {
+    const link = currentState.expiringLinks.find((l) => l.id === linkId);
+    if (!link) return;
+
+    const target = currentState.offers.find((o: OfferItem) => o.id === link.offerId);
+    if (target && user && !canManageOffer(user, target, 'configure_consent')) {
+      throw new Error('Unauthorized: You can only revoke links for your own offers.');
+    }
+
+    const updatedLinks = coreRevokeExpiringLink(linkId, currentState.expiringLinks);
+    currentState = { ...currentState, expiringLinks: updatedLinks };
+    safeStorageSet(STORAGE_KEYS.LINKS, JSON.stringify(updatedLinks));
+    notifyListeners();
+  }, []);
+
   const approveAndSignOffer = useCallback(async (
     offerId: string,
     hrIdentity: string | { id?: string; fullName: string; company?: string; isSample?: boolean }
@@ -402,11 +425,15 @@ export function useStore() {
     (reportData: {
       target: string;
       targetType: 'email' | 'company';
+      category?: string;
       reason: string;
+      incidentDate?: string;
       evidenceHash: string;
+      reporterId: string;
+      reporterAccountCreatedAt?: string;
     }) => {
-      if (!can(currentState.currentRole, 'report_fraud')) {
-        throw new Error(`Unauthorized: Role "${currentState.currentRole}" cannot report fraud.`);
+      if (!reportData.reporterId) {
+        throw new Error('A signed-in account is required to submit a fraud report.');
       }
 
       const res = submitFraudReport(
@@ -426,6 +453,41 @@ export function useStore() {
 
       safeStorageSet(STORAGE_KEYS.BLACKLIST, JSON.stringify(res.updatedState.entries));
       safeStorageSet(STORAGE_KEYS.REPORTS, JSON.stringify(res.updatedState.reports));
+      notifyListeners();
+    },
+    []
+  );
+
+  const postPublicReply = useCallback(
+    (target: string, reply: { author: string; role: string; message: string }) => {
+      const updated = addPublicReply(target, reply, {
+        entries: currentState.blacklistEntries,
+        reports: currentState.fraudReports,
+      });
+      currentState = {
+        ...currentState,
+        blacklistEntries: updated.entries,
+        fraudReports: updated.reports,
+      };
+      safeStorageSet(STORAGE_KEYS.BLACKLIST, JSON.stringify(updated.entries));
+      notifyListeners();
+    },
+    []
+  );
+
+  const disputeListing = useCallback(
+    (target: string, actor: string, reason: string) => {
+      const updated = disputeBlacklistListing(target, actor, reason, {
+        entries: currentState.blacklistEntries,
+        reports: currentState.fraudReports,
+      });
+      currentState = {
+        ...currentState,
+        blacklistEntries: updated.entries,
+        fraudReports: updated.reports,
+      };
+      safeStorageSet(STORAGE_KEYS.BLACKLIST, JSON.stringify(updated.entries));
+      safeStorageSet(STORAGE_KEYS.REPORTS, JSON.stringify(updated.reports));
       notifyListeners();
     },
     []
@@ -486,9 +548,12 @@ export function useStore() {
     deleteOffer,
     updateConsent,
     createLink,
+    revokeLink,
     approveAndSignOffer,
     flagDiscrepancy,
     submitReport,
+    postPublicReply,
+    disputeListing,
     confirmFraud,
     resetToSeedData,
     checkPermission,

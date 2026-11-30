@@ -4,12 +4,72 @@
  * Detects predatory low compensation and unrealistic high offers (>2.5x or <0.4x median).
  */
 
-import type { CompensationBenchmark, CurrencyCode, Finding } from '../types';
+import type { CompensationBenchmark, CurrencyCode, Finding, OfferItem } from '../types';
 
 export const MAX_COMPENSATION_MULTIPLIER = 2.5;
 export const MIN_COMPENSATION_MULTIPLIER = 0.4;
 export const COMPENSATION_OUTLIER_PENALTY = 20;
 export const PENALTY_COMPENSATION_OUTLIER = 20;
+export const MIN_BENCHMARK_CONTRIBUTORS = 5;
+export const BENCHMARK_BAND_WIDTH_LPA = 2;
+
+export interface KAnonymousBand {
+  role: string;
+  bandStartLpa: number;
+  bandEndLpa: number;
+  bandLabel: string;
+  contributorCount: number;
+}
+
+/**
+ * Aggregates consenting candidate compensation data into 2-LPA-wide bands,
+ * exposing only groups that meet the k-anonymity threshold (>= 5 contributors).
+ */
+export function aggregateKAnonymousBenchmarks(
+  offers: OfferItem[],
+  minContributors = MIN_BENCHMARK_CONTRIBUTORS,
+  bandWidthLpa = BENCHMARK_BAND_WIDTH_LPA
+): KAnonymousBand[] {
+  const groups = new Map<
+    string,
+    { role: string; bandStartLpa: number; bandEndLpa: number; contributors: Set<string> }
+  >();
+
+  for (const offer of offers) {
+    const role = offer.metadata.role?.trim();
+    const ctc = offer.metadata.baseCtcLpa;
+    const currency = offer.metadata.currency;
+    if (!role || ctc === null || ctc <= 0) continue;
+    if (currency && currency !== 'INR') continue;
+    if (!offer.consent.benchmarkOnly && !offer.consent.maskName) continue;
+
+    const bandStart = Math.floor(ctc / bandWidthLpa) * bandWidthLpa;
+    const bandEnd = bandStart + bandWidthLpa;
+    const key = `${role.toLowerCase()}::${bandStart}`;
+
+    let group = groups.get(key);
+    if (!group) {
+      group = { role, bandStartLpa: bandStart, bandEndLpa: bandEnd, contributors: new Set() };
+      groups.set(key, group);
+    }
+    group.contributors.add(offer.ownerId || offer.id);
+  }
+
+  const results: KAnonymousBand[] = [];
+  for (const g of groups.values()) {
+    if (g.contributors.size >= minContributors) {
+      results.push({
+        role: g.role,
+        bandStartLpa: g.bandStartLpa,
+        bandEndLpa: g.bandEndLpa,
+        bandLabel: `₹${g.bandStartLpa}–₹${g.bandEndLpa} LPA`,
+        contributorCount: g.contributors.size,
+      });
+    }
+  }
+
+  return results;
+}
 
 export const BENCHMARKS: CompensationBenchmark[] = [
   { role: 'Software Engineer', minLpa: 6, medianLpa: 16, maxLpa: 35, sampleCount: 1420 },

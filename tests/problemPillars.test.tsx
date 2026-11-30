@@ -179,6 +179,7 @@ describe('OfferTrust Core Pillars & Security Regressions', () => {
         targetType: 'email',
         reason: 'Demanded upfront laptop security deposit.',
         evidenceHash: 'not-a-valid-sha256-hash',
+        reporterId: 'user-1',
         reporterRole: 'candidate',
       },
       state
@@ -191,6 +192,7 @@ describe('OfferTrust Core Pillars & Security Regressions', () => {
         targetType: 'email',
         reason: 'Demanded upfront laptop security deposit.',
         evidenceHash: 'b'.repeat(64),
+        reporterId: 'user-1',
         reporterRole: 'candidate',
       },
       state

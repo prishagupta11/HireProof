@@ -256,25 +256,32 @@ export function runVerification(
     : null;
 
   if (matchedBlacklist) {
-    if (matchedBlacklist.status === 'Verified Fraud') {
+    const isConfirmedFraud =
+      matchedBlacklist.status === 'Verified Fraud' ||
+      matchedBlacklist.status === 'Confirmed fraud';
+    if (isConfirmedFraud) {
       findings.push({
         ruleId: 'BLACKLIST_VERIFIED_FRAUD',
         severity: 'critical',
         pointsDeducted: PENALTY_BLACKLIST_VERIFIED_FRAUD,
-        message: `Entity "${matchedBlacklist.target}" is flagged as Verified Fraud on the community transparency ledger (${matchedBlacklist.reportCount} confirmed reports).`,
+        message: `Entity "${matchedBlacklist.target}" is flagged as Confirmed fraud on the community transparency ledger (${matchedBlacklist.reportCount} reports).`,
       });
     } else {
       findings.push({
         ruleId: 'BLACKLIST_UNDER_REVIEW',
         severity: 'warn',
         pointsDeducted: PENALTY_BLACKLIST_UNDER_REVIEW,
-        message: `Entity "${matchedBlacklist.target}" is currently Under Review following suspicious recruitment reports.`,
+        message: `Entity "${matchedBlacklist.target}" is currently ${matchedBlacklist.status} following suspicious recruitment reports.`,
       });
     }
   }
 
-  // 6. Community Ecosystem Risk Check (if not directly listed as Verified Fraud)
-  if (!matchedBlacklist || matchedBlacklist.status !== 'Verified Fraud') {
+  // 6. Community Ecosystem Risk Check (if not directly listed as Confirmed fraud)
+  if (
+    !matchedBlacklist ||
+    (matchedBlacklist.status !== 'Verified Fraud' &&
+      matchedBlacklist.status !== 'Confirmed fraud')
+  ) {
     const emailRisk = targetEmail ? computeEcosystemRisk(targetEmail, context.fraudReports) : 0;
     const companyRisk = targetCompany ? computeEcosystemRisk(targetCompany, context.fraudReports) : 0;
     const maxRisk = Math.max(emailRisk, companyRisk);

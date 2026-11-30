@@ -5,13 +5,12 @@
  */
 
 import React from 'react';
-import type { Verdict } from '../types';
+import type { BlacklistStatus, Verdict } from '../types';
 import { CheckIcon, AlertTriangleIcon, AlertCircleIcon, LockIcon } from './Icons';
 
 export type BadgeStatus =
   | Verdict
-  | 'Verified Fraud'
-  | 'Under Review'
+  | BlacklistStatus
   | 'Tampered'
   | 'Signed'
   | 'Sample Signed';
@@ -66,12 +65,40 @@ const BADGE_CONFIG: Record<BadgeStatus, BadgeConfig> = {
     border: '#ef4444',
     icon: (s) => <AlertCircleIcon size={s} />,
   },
+  'Confirmed fraud': {
+    label: 'Confirmed fraud',
+    bg: '#fee2e2',
+    text: '#7f1d1d',
+    border: '#ef4444',
+    icon: (s) => <AlertCircleIcon size={s} />,
+  },
   'Under Review': {
     label: 'Under review',
     bg: '#fef3c7',
     text: '#854d0e',
     border: '#f59e0b',
     icon: (s) => <AlertTriangleIcon size={s} />,
+  },
+  'Under review': {
+    label: 'Under review',
+    bg: '#fef3c7',
+    text: '#854d0e',
+    border: '#f59e0b',
+    icon: (s) => <AlertTriangleIcon size={s} />,
+  },
+  Reported: {
+    label: 'Reported',
+    bg: '#fef3c7',
+    text: '#854d0e',
+    border: '#f59e0b',
+    icon: (s) => <AlertTriangleIcon size={s} />,
+  },
+  Dismissed: {
+    label: 'Dismissed',
+    bg: '#f5f5f4',
+    text: '#57534e',
+    border: '#d6d3d1',
+    icon: (s) => <CheckIcon size={s} />,
   },
   Tampered: {
     label: 'Document modified',

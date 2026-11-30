@@ -15,7 +15,7 @@ import { CandidatePortal } from './components/CandidatePortal';
 import { CandidateMyOffers } from './components/CandidateMyOffers';
 import { HrVerifier } from './components/HrVerifier';
 import { PublicLedger } from './components/PublicLedger';
-import { resolveLink, resolveHashPayload } from './core/consent';
+import { resolveLink } from './core/consent';
 import { TrustBadge } from './components/TrustBadge';
 import type { SharedOfferView, OfferItem } from './types';
 import './styles.css';
@@ -62,7 +62,10 @@ export const App: React.FC = () => {
     approveAndSignOffer,
     flagDiscrepancy,
     submitReport,
+    postPublicReply,
+    disputeListing,
     confirmFraud,
+    revokeLink,
     resetToSeedData,
   } = useStore();
 
@@ -186,21 +189,9 @@ export const App: React.FC = () => {
     }
   };
 
-  // Inspect URL parameters for expiring share tokens and hashes
+  // Inspect URL parameters for opaque 128-bit expiring share tokens (never decode data from URL)
   useEffect(() => {
     if (typeof window === 'undefined' || hasDismissedTokenRef.current) return;
-
-    if (window.location.hash && window.location.hash.includes('verify=')) {
-      const res = resolveHashPayload(window.location.hash);
-      previousFocusRef.current = document.activeElement as HTMLElement;
-      setTokenView({
-        isOpen: true,
-        valid: res.valid,
-        view: res.view,
-        reason: res.reason,
-      });
-      return;
-    }
 
     if (window.location.search) {
       const params = new URLSearchParams(window.location.search);
@@ -375,6 +366,8 @@ export const App: React.FC = () => {
         {effectiveView === 'candidate_my_offers' && (
           <CandidateMyOffers
             offers={candidateOffers}
+            expiringLinks={state.expiringLinks}
+            onRevokeLink={(linkId) => revokeLink(linkId, authUserContext)}
             onViewOffer={(offer) => {
               setSelectedOfferToInspect(offer);
               handleNavigate('check');
@@ -404,8 +397,17 @@ export const App: React.FC = () => {
           <PublicLedger
             offers={state.offers}
             blacklistEntries={state.blacklistEntries}
-            currentRole="auditor"
-            onSubmitReport={submitReport}
+            currentRole={auth.session?.user.accountType || 'auditor'}
+            currentUser={auth.session}
+            onSubmitReport={(data) =>
+              submitReport({
+                ...data,
+                reporterId: auth.user?.id || '',
+                reporterAccountCreatedAt: auth.user?.createdAt,
+              })
+            }
+            onPostPublicReply={postPublicReply}
+            onDisputeListing={disputeListing}
           />
         )}
       </main>

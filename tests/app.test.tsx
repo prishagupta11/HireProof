@@ -197,10 +197,10 @@ describe('HireProof Integration Test (React Testing Library)', () => {
       expect(screen.getByText(/Contributed by consenting candidates/i)).toBeDefined();
     });
 
-    // Live consent-verified offers are displayed
+    // K-anonymity threshold enforced: < 5 contributors hidden from public bands
     await waitFor(() => {
-      const liveElements = screen.getAllByText(/2 live offers/i);
-      expect(liveElements.length).toBeGreaterThan(0);
+      const kAnonElements = screen.getAllByText(/Requires ≥5 contributors \(2 LPA bands\)/i);
+      expect(kAnonElements.length).toBeGreaterThan(0);
     });
   });
 });

@@ -362,6 +362,7 @@ export function createSession(user: UserAccount, now = Date.now()): AuthSession 
       email: user.email,
       accountType: user.accountType,
       company: user.company,
+      createdAt: user.createdAt,
     },
     isSample: false,
     expiresAt: now + SESSION_IDLE_TIMEOUT_MS,
