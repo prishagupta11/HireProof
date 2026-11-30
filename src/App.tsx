@@ -15,6 +15,7 @@ import { CandidatePortal } from './components/CandidatePortal';
 import { CandidateMyOffers } from './components/CandidateMyOffers';
 import { HrVerifier } from './components/HrVerifier';
 import { PublicLedger } from './components/PublicLedger';
+import { CompaniesPage } from './components/CompaniesPage';
 import { resolveLink } from './core/consent';
 import { TrustBadge } from './components/TrustBadge';
 import type { SharedOfferView, OfferItem } from './types';
@@ -27,6 +28,7 @@ function getInitialRoute(): AppView {
   const path = window.location.pathname.toLowerCase();
   if (path === '/check') return 'check';
   if (path === '/reports' || path === '/ledger') return 'auditor';
+  if (path === '/companies') return 'companies';
   if (path === '/sign-in' || path === '/login') return 'auth';
   if (path === '/my-offers') return 'candidate_my_offers';
   if (path === '/hr') return 'hr';
@@ -41,6 +43,8 @@ function routeToPath(view: AppView): string {
       return '/check';
     case 'auditor':
       return '/reports';
+    case 'companies':
+      return '/companies';
     case 'auth':
       return '/sign-in';
     case 'candidate_my_offers':
@@ -66,6 +70,10 @@ export const App: React.FC = () => {
     disputeListing,
     confirmFraud,
     revokeLink,
+    addCompanyRecruiter,
+    removeCompanyRecruiter,
+    publishCompanyDomain,
+    markCompanyIssuance,
     resetToSeedData,
   } = useStore();
 
@@ -330,6 +338,7 @@ export const App: React.FC = () => {
             officialDomains={state.officialDomains}
             blacklistEntries={state.blacklistEntries}
             fraudReports={state.fraudReports}
+            companyRegistry={state.companyRegistry}
             onSaveOffer={(offer) => upsertOffer(offer, authUserContext)}
             onUpdateConsent={(offerId, consent) => updateConsent(offerId, consent, authUserContext)}
             onCreateLink={createLink}
@@ -386,10 +395,44 @@ export const App: React.FC = () => {
             offers={state.offers}
             currentUser={auth.session}
             currentRole={auth.session?.user.accountType || 'hr'}
+            companyRegistry={state.companyRegistry}
             onApproveAndSign={(offerId, hrId) => approveAndSignOffer(offerId, hrId)}
             onFlagDiscrepancy={(offerId, reason, hrId) => flagDiscrepancy(offerId, reason, hrId)}
             onConfirmFraud={confirmFraud}
+            onAddRecruiterEmail={(email) => {
+              if (!auth.session?.user.company) return;
+              addCompanyRecruiter(auth.session.user.company, email, {
+                ...auth.session.user,
+                isSample: auth.session.isSample,
+              });
+            }}
+            onRemoveRecruiterEmail={(email) => {
+              if (!auth.session?.user.company) return;
+              removeCompanyRecruiter(auth.session.user.company, email, {
+                ...auth.session.user,
+                isSample: auth.session.isSample,
+              });
+            }}
+            onPublishDomain={(domain) => {
+              if (!auth.session?.user.company) return;
+              publishCompanyDomain(auth.session.user.company, domain, {
+                ...auth.session.user,
+                isSample: auth.session.isSample,
+              });
+            }}
+            onMarkIssuance={(refOrHash, status, reason) => {
+              if (!auth.session?.user.company) return;
+              markCompanyIssuance(auth.session.user.company, refOrHash, status, reason, {
+                ...auth.session.user,
+                isSample: auth.session.isSample,
+              });
+            }}
           />
+        )}
+
+        {/* Public Companies Directory (Route "/companies") */}
+        {effectiveView === 'companies' && (
+          <CompaniesPage companyRegistry={state.companyRegistry} />
         )}
 
         {/* Public Transparency Ledger (Route "/reports") */}

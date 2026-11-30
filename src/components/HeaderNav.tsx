@@ -9,7 +9,7 @@
 import React from 'react';
 import type { AuthSession } from '../types';
 
-export type AppView = 'landing' | 'check' | 'candidate_my_offers' | 'hr' | 'auditor' | 'auth';
+export type AppView = 'landing' | 'check' | 'candidate_my_offers' | 'hr' | 'auditor' | 'companies' | 'auth';
 
 interface HeaderNavProps {
   session: AuthSession | null;
@@ -92,6 +92,14 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             onClick={() => onNavigate('auditor')}
           >
             Scam reports
+          </button>
+
+          <button
+            type="button"
+            className={`nav-link-editorial ${activeView === 'companies' ? 'is-active' : ''}`}
+            onClick={() => onNavigate('companies')}
+          >
+            Companies
           </button>
 
           <button

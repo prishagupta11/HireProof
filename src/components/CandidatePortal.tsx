@@ -10,6 +10,7 @@
 
 import React, { useState, useId, useCallback, useRef, useEffect } from 'react';
 import type {
+  CompanyRegistryEntry,
   ExpiringLink,
   OfferItem,
   OfferMetadata,
@@ -35,6 +36,7 @@ interface CandidatePortalProps {
   officialDomains: Record<string, string[]>;
   blacklistEntries: VerificationContext['blacklistEntries'];
   fraudReports: VerificationContext['fraudReports'];
+  companyRegistry?: CompanyRegistryEntry[];
   onSaveOffer: (offer: OfferItem) => void;
   onUpdateConsent: (offerId: string, consent: typeof DEFAULT_CONSENT_SETTINGS) => void;
   onCreateLink: (offerId: string, ttlHours: number) => Promise<ExpiringLink>;
@@ -49,6 +51,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
   officialDomains,
   blacklistEntries,
   fraudReports,
+  companyRegistry = [],
   onSaveOffer,
   onUpdateConsent,
   onCreateLink,
@@ -338,6 +341,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
         officialDomains,
         blacklistEntries,
         fraudReports,
+        companyRegistry,
         joiningDateCandidate: joiningDate.trim() || null,
       };
 
@@ -347,6 +351,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
           offerHash: effectiveHash,
           metadata: refinedMetadata,
           offerId: draftId,
+          reference: offerReference,
         },
         context
       );
@@ -554,6 +559,18 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({
             <h2 id="unable-to-check-heading" className="next-steps-heading">
               What we could not check
             </h2>
+            <p className="field-hint" style={{ marginBottom: '0.5rem' }}>
+              Company confirmation status:{' '}
+              <strong>
+                {currentOffer.hrApproval &&
+                !currentOffer.hrApproval.isSampleSignature &&
+                (!currentOffer.metadata.company ||
+                  currentOffer.hrApproval.approvedByCompany?.toLowerCase() ===
+                    currentOffer.metadata.company.toLowerCase())
+                  ? 'Confirmed by the company'
+                  : 'No confirmation from the company yet'}
+              </strong>
+            </p>
             <ul className="next-steps-list">
               {UNABLE_TO_CHECK_ITEMS.map((item, idx) => (
                 <li key={idx}>{item}</li>

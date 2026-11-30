@@ -10,12 +10,21 @@ import type {
   Action,
   AppStoreState,
   BlacklistEntry,
+  CompanyRegistryEntry,
   ConsentSettings,
   ExpiringLink,
   FraudReport,
   OfferItem,
   Role,
 } from '../types';
+import {
+  createInitialCompanyRegistry,
+  addOfficialRecruiterEmail,
+  removeOfficialRecruiterEmail,
+  publishOfficialDomain,
+  markReferenceIssuance,
+  type RegistryActor,
+} from '../core/companyRegistry';
 import { can, canManageOffer, type AuthContextUser } from '../core/rbac';
 import { generateOfferReference } from '../core/reference';
 import {
@@ -46,6 +55,7 @@ const STORAGE_KEYS = {
   BLACKLIST: 'hireproof_blacklist',
   REPORTS: 'hireproof_reports',
   LINKS: 'hireproof_links',
+  REGISTRY: 'hireproof_company_registry',
 };
 
 export type { AppStoreState };
@@ -81,6 +91,7 @@ function loadInitialState(): AppStoreState {
   let savedBlacklist: BlacklistEntry[] = SEED_BLACKLIST_ENTRIES;
   let savedReports: FraudReport[] = SEED_FRAUD_REPORTS;
   let savedLinks: ExpiringLink[] = [];
+  let savedRegistry: CompanyRegistryEntry[] = createInitialCompanyRegistry();
 
   try {
     const rawRole = safeStorageGet(STORAGE_KEYS.ROLE);
@@ -137,6 +148,13 @@ function loadInitialState(): AppStoreState {
         savedLinks = parsed;
       }
     }
+    const rawRegistry = safeStorageGet(STORAGE_KEYS.REGISTRY);
+    if (rawRegistry) {
+      const parsed = JSON.parse(rawRegistry);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        savedRegistry = parsed;
+      }
+    }
   } catch {
     // Default to clean seed data on parse error
   }
@@ -148,6 +166,7 @@ function loadInitialState(): AppStoreState {
     fraudReports: savedReports,
     expiringLinks: savedLinks,
     officialDomains: OFFICIAL_DOMAINS,
+    companyRegistry: savedRegistry,
     hrKeyPair: null,
     hrPublicKeyJwk: null,
   };
@@ -515,7 +534,73 @@ export function useStore() {
     notifyListeners();
   }, []);
 
+  const addCompanyRecruiter = useCallback(
+    (company: string, email: string, actor: RegistryActor | null | undefined) => {
+      const res = addOfficialRecruiterEmail(currentState.companyRegistry, company, email, actor);
+      if (!res.success) {
+        throw new Error(res.error || 'Unable to add recruiter email.');
+      }
+      currentState = { ...currentState, companyRegistry: res.registry };
+      safeStorageSet(STORAGE_KEYS.REGISTRY, JSON.stringify(res.registry));
+      notifyListeners();
+    },
+    []
+  );
+
+  const removeCompanyRecruiter = useCallback(
+    (company: string, email: string, actor: RegistryActor | null | undefined) => {
+      const res = removeOfficialRecruiterEmail(currentState.companyRegistry, company, email, actor);
+      if (!res.success) {
+        throw new Error(res.error || 'Unable to remove recruiter email.');
+      }
+      currentState = { ...currentState, companyRegistry: res.registry };
+      safeStorageSet(STORAGE_KEYS.REGISTRY, JSON.stringify(res.registry));
+      notifyListeners();
+    },
+    []
+  );
+
+  const publishCompanyDomain = useCallback(
+    (company: string, domain: string, actor: RegistryActor | null | undefined) => {
+      const res = publishOfficialDomain(currentState.companyRegistry, company, domain, actor);
+      if (!res.success) {
+        throw new Error(res.error || 'Unable to publish domain.');
+      }
+      currentState = { ...currentState, companyRegistry: res.registry };
+      safeStorageSet(STORAGE_KEYS.REGISTRY, JSON.stringify(res.registry));
+      notifyListeners();
+    },
+    []
+  );
+
+  const markCompanyIssuance = useCallback(
+    (
+      company: string,
+      referenceOrHash: string,
+      status: 'issued' | 'denied',
+      reason: string,
+      actor: RegistryActor | null | undefined
+    ) => {
+      const res = markReferenceIssuance(
+        currentState.companyRegistry,
+        company,
+        referenceOrHash,
+        status,
+        reason,
+        actor
+      );
+      if (!res.success) {
+        throw new Error(res.error || 'Unable to update issuance decision.');
+      }
+      currentState = { ...currentState, companyRegistry: res.registry };
+      safeStorageSet(STORAGE_KEYS.REGISTRY, JSON.stringify(res.registry));
+      notifyListeners();
+    },
+    []
+  );
+
   const resetToSeedData = useCallback(() => {
+    const freshRegistry = createInitialCompanyRegistry();
     currentState = {
       currentRole: 'candidate',
       offers: INITIAL_OFFERS,
@@ -523,6 +608,7 @@ export function useStore() {
       fraudReports: SEED_FRAUD_REPORTS,
       expiringLinks: [],
       officialDomains: OFFICIAL_DOMAINS,
+      companyRegistry: freshRegistry,
       hrKeyPair: currentState.hrKeyPair,
       hrPublicKeyJwk: currentState.hrPublicKeyJwk,
     };
@@ -532,6 +618,7 @@ export function useStore() {
     safeStorageSet(STORAGE_KEYS.BLACKLIST, JSON.stringify(SEED_BLACKLIST_ENTRIES));
     safeStorageSet(STORAGE_KEYS.REPORTS, JSON.stringify(SEED_FRAUD_REPORTS));
     safeStorageSet(STORAGE_KEYS.LINKS, JSON.stringify([]));
+    safeStorageSet(STORAGE_KEYS.REGISTRY, JSON.stringify(freshRegistry));
     notifyListeners();
   }, []);
 
@@ -555,6 +642,10 @@ export function useStore() {
     postPublicReply,
     disputeListing,
     confirmFraud,
+    addCompanyRecruiter,
+    removeCompanyRecruiter,
+    publishCompanyDomain,
+    markCompanyIssuance,
     resetToSeedData,
     checkPermission,
   };

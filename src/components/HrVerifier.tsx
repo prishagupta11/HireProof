@@ -5,7 +5,7 @@
  */
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import type { OfferItem, Role, AuthSession } from '../types';
+import type { CompanyRegistryEntry, OfferItem, Role, AuthSession } from '../types';
 import { verifyOfferIntegrity } from '../core/signing';
 import { resolveCandidateName } from '../core/extractMetadata';
 import { TrustBadge } from './TrustBadge';
@@ -32,6 +32,11 @@ export interface HrVerifierProps {
     hrIdentity: { id?: string; fullName: string; company?: string } | string
   ) => void;
   onConfirmFraud: (target: string) => void;
+  companyRegistry?: CompanyRegistryEntry[];
+  onAddRecruiterEmail?: (email: string) => void;
+  onRemoveRecruiterEmail?: (email: string) => void;
+  onPublishDomain?: (domain: string) => void;
+  onMarkIssuance?: (referenceOrHash: string, status: 'issued' | 'denied', reason: string) => void;
 }
 
 export const HrVerifier: React.FC<HrVerifierProps> = ({
@@ -41,8 +46,29 @@ export const HrVerifier: React.FC<HrVerifierProps> = ({
   onApproveAndSign,
   onFlagDiscrepancy,
   onConfirmFraud,
+  companyRegistry = [],
+  onAddRecruiterEmail,
+  onRemoveRecruiterEmail,
+  onPublishDomain,
+  onMarkIssuance,
 }) => {
   const hrCompany = currentUser?.user?.company || '';
+  const isVerifiedNonSampleHr =
+    Boolean(currentUser?.user?.accountType === 'hr' && !currentUser?.isSample && hrCompany);
+  const myRegistryEntry = useMemo(
+    () =>
+      companyRegistry.find(
+        (c) => c.company.toLowerCase() === hrCompany.trim().toLowerCase()
+      ) || null,
+    [companyRegistry, hrCompany]
+  );
+
+  const [newRecruiterEmail, setNewRecruiterEmail] = useState<string>('');
+  const [newOfficialDomain, setNewOfficialDomain] = useState<string>('');
+  const [issuanceRef, setIssuanceRef] = useState<string>('');
+  const [issuanceStatus, setIssuanceStatus] = useState<'issued' | 'denied'>('issued');
+  const [issuanceReason, setIssuanceReason] = useState<string>('');
+  const [registryError, setRegistryError] = useState<string>('');
   const hrName = currentUser?.user?.fullName || 'Authorized HR Verifier';
   const hrId = currentUser?.user?.id || 'hr-user';
 
@@ -514,6 +540,171 @@ export const HrVerifier: React.FC<HrVerifierProps> = ({
           </p>
         </div>
       )}
+
+      {/* Company Registry Settings */}
+      <section className="search-section" aria-labelledby="company-settings-heading">
+        <h3 id="company-settings-heading" className="section-subtitle">
+          Company settings ({hrCompany || 'Unassigned'})
+        </h3>
+        {!isVerifiedNonSampleHr ? (
+          <p className="text-muted text-sm">
+            Sign in with a verified corporate HR account to manage official recruiter emails,
+            domains, and offer issuance records.
+          </p>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', marginTop: '0.75rem' }}>
+            {registryError && (
+              <div className="alert alert-danger" role="alert">
+                {registryError}
+              </div>
+            )}
+
+            {/* Official Domains */}
+            <div>
+              <strong>Official domains:</strong>{' '}
+              {myRegistryEntry?.officialDomains.map((d) => (
+                <code key={d} style={{ marginRight: '0.5rem' }}>
+                  {d}
+                </code>
+              ))}
+              {onPublishDomain && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setRegistryError('');
+                    try {
+                      onPublishDomain(newOfficialDomain);
+                      setNewOfficialDomain('');
+                    } catch (err) {
+                      setRegistryError(err instanceof Error ? err.message : 'Unable to publish domain.');
+                    }
+                  }}
+                  className="search-form"
+                  style={{ marginTop: '0.5rem' }}
+                >
+                  <input
+                    type="text"
+                    value={newOfficialDomain}
+                    onChange={(e) => setNewOfficialDomain(e.target.value)}
+                    placeholder="careers.company.com"
+                    className="search-input"
+                    aria-label="Publish official domain"
+                  />
+                  <button type="submit" className="btn-secondary">
+                    Publish domain
+                  </button>
+                </form>
+              )}
+            </div>
+
+            {/* Official Recruiter Emails */}
+            <div>
+              <strong>Official recruiter emails:</strong>
+              {myRegistryEntry && myRegistryEntry.recruiterEmails.length > 0 ? (
+                <ul style={{ marginTop: '0.5rem', listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                  {myRegistryEntry.recruiterEmails.map((em) => (
+                    <li key={em} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <code>{em}</code>
+                      {onRemoveRecruiterEmail && (
+                        <button
+                          type="button"
+                          className="btn-danger-outline btn-sm"
+                          onClick={() => onRemoveRecruiterEmail(em)}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-muted text-sm">No official recruiter emails added yet.</p>
+              )}
+              {onAddRecruiterEmail && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setRegistryError('');
+                    try {
+                      onAddRecruiterEmail(newRecruiterEmail);
+                      setNewRecruiterEmail('');
+                    } catch (err) {
+                      setRegistryError(err instanceof Error ? err.message : 'Unable to add recruiter email.');
+                    }
+                  }}
+                  className="search-form"
+                  style={{ marginTop: '0.5rem' }}
+                >
+                  <input
+                    type="email"
+                    value={newRecruiterEmail}
+                    onChange={(e) => setNewRecruiterEmail(e.target.value)}
+                    placeholder="recruiter@company.com"
+                    className="search-input"
+                    aria-label="Add official recruiter email"
+                  />
+                  <button type="submit" className="btn-secondary">
+                    Add recruiter email
+                  </button>
+                </form>
+              )}
+            </div>
+
+            {/* Reference Issuance Decision */}
+            {onMarkIssuance && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setRegistryError('');
+                  try {
+                    onMarkIssuance(issuanceRef, issuanceStatus, issuanceReason);
+                    setIssuanceRef('');
+                    setIssuanceReason('');
+                    setActionNotice(`Recorded "${issuanceStatus === 'issued' ? 'Issued by us' : 'We did not issue this'}" in company registry.`);
+                  } catch (err) {
+                    setRegistryError(err instanceof Error ? err.message : 'Unable to save decision.');
+                  }
+                }}
+                style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}
+              >
+                <strong>Mark reference code or hash issuance:</strong>
+                <div className="search-form">
+                  <input
+                    type="text"
+                    value={issuanceRef}
+                    onChange={(e) => setIssuanceRef(e.target.value)}
+                    placeholder="HP-XXXX-XXXX or SHA-256 hash"
+                    className="search-input"
+                    aria-label="Reference code or hash"
+                  />
+                  <select
+                    value={issuanceStatus}
+                    onChange={(e) => setIssuanceStatus(e.target.value as 'issued' | 'denied')}
+                    aria-label="Issuance status"
+                    style={{ width: 'auto' }}
+                  >
+                    <option value="issued">Issued by us</option>
+                    <option value="denied">We did not issue this</option>
+                  </select>
+                </div>
+                <div className="search-form">
+                  <input
+                    type="text"
+                    value={issuanceReason}
+                    onChange={(e) => setIssuanceReason(e.target.value)}
+                    placeholder="Reason for issuance decision..."
+                    className="search-input"
+                    aria-label="Issuance decision reason"
+                  />
+                  <button type="submit" className="btn-primary">
+                    Save decision
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* Discrepancy Modal Dialog (Accessible) */}
       {isFlagModalOpen && (

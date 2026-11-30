@@ -156,6 +156,18 @@ export const RULE_COPY: Record<string, RuleCopyEntry> = {
       'Regional salary benchmarks currently cover INR compensation only. No points were deducted.',
     nextStep: 'Compare the offered compensation against local market data for that currency.',
   },
+  RECRUITER_LISTED_BY_COMPANY: {
+    title: 'Recruiter listed in official Company Registry',
+    explanation:
+      'The company has explicitly published this recruiter email address in its verified Company Registry.',
+    nextStep: 'Keep the offer reference code for your records.',
+  },
+  COMPANY_DENIED_ISSUANCE: {
+    title: 'Company stated "We did not issue this"',
+    explanation:
+      'A verified HR representative of the named company marked this reference or fingerprint as not issued by them.',
+    nextStep: 'Do not accept this offer or share any personal documents or fees.',
+  },
 };
 
 export const UNABLE_TO_CHECK_ITEMS: string[] = [

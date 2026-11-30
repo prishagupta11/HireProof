@@ -11,6 +11,7 @@ import { detectClauses } from './clauses';
 import { isBlacklisted, computeEcosystemRisk } from './blacklist';
 import { extractMetadata } from './extractMetadata';
 import { evaluateScamLanguage } from './scamLanguage';
+import { isRecruiterListedByCompany, findCompanyDenial } from './companyRegistry';
 import {
   computeWordShingles,
   computeJaccardSimilarity,
@@ -36,6 +37,7 @@ export const MAX_ECOSYSTEM_RISK_PENALTY = 15;
 export const PENALTY_RECRUITER_EMAIL_MISSING = 10;
 export const PENALTY_RECRUITER_EMAIL_INVALID = 30;
 export const PENALTY_FIELD_EDITED = 15;
+export const PENALTY_COMPANY_DENIED_ISSUANCE = 65;
 
 // Severity Caps & Thresholds
 export const SCORE_CAP_CRITICAL = 39;
@@ -51,6 +53,7 @@ export interface VerificationInput {
   offerHash: string;
   metadata: OfferMetadata;
   offerId?: string;
+  reference?: string;
 }
 
 /**
@@ -162,13 +165,47 @@ export function runVerification(
   }
 
   // 2. Domain & Email Heuristic Check (uses letter-derived values)
+  const effectiveDomains = context.companyRegistry
+    ? {
+        ...context.officialDomains,
+        ...Object.fromEntries(context.companyRegistry.map((c) => [c.company, c.officialDomains])),
+      }
+    : context.officialDomains;
+
   const domainFinding = evaluateRecruiterDomain(
     effectiveEmail,
     effectiveCompany,
-    context.officialDomains
+    effectiveDomains
   );
   if (domainFinding) {
     findings.push(domainFinding);
+  }
+
+  // 2b. Company Registry Check (listed official recruiter email & issuance denial)
+  if (context.companyRegistry && context.companyRegistry.length > 0) {
+    const listedCompany = isRecruiterListedByCompany(
+      context.companyRegistry,
+      effectiveCompany,
+      effectiveEmail
+    );
+    if (listedCompany) {
+      findings.push({
+        ruleId: 'RECRUITER_LISTED_BY_COMPANY',
+        severity: 'info',
+        pointsDeducted: 0,
+        message: `Recruiter "${effectiveEmail}" is explicitly listed as an official recruiter by ${listedCompany.company}.`,
+      });
+    }
+
+    const denial = findCompanyDenial(context.companyRegistry, input.reference, input.offerHash);
+    if (denial) {
+      findings.push({
+        ruleId: 'COMPANY_DENIED_ISSUANCE',
+        severity: 'critical',
+        pointsDeducted: PENALTY_COMPANY_DENIED_ISSUANCE,
+        message: `${denial.company} marked this offer as "We did not issue this": ${denial.reason}`,
+      });
+    }
   }
 
   // 3. Compensation Benchmark Outlier Check (uses letter-derived values & currency)

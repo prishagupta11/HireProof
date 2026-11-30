@@ -216,6 +216,27 @@ export interface OfferItem {
   createdAt: string;
 }
 
+export interface ReferenceIssuanceDecision {
+  status: 'issued' | 'denied';
+  reason: string;
+  actor: string;
+  updatedAt: string;
+}
+
+export interface CompanyRegistryEntry {
+  company: string;
+  officialDomains: string[];
+  recruiterEmails: string[];
+  issuanceDecisions: Record<string, ReferenceIssuanceDecision>;
+}
+
+export interface PublicCompanySummary {
+  company: string;
+  officialDomains: string[];
+  confirmedCount: number;
+  deniedCount: number;
+}
+
 export interface AppStoreState {
   currentRole: Role;
   offers: OfferItem[];
@@ -223,6 +244,7 @@ export interface AppStoreState {
   fraudReports: FraudReport[];
   expiringLinks: ExpiringLink[];
   officialDomains: Record<string, string[]>;
+  companyRegistry: CompanyRegistryEntry[];
   hrKeyPair: CryptoKeyPair | null;
   hrPublicKeyJwk: JsonWebKey | null;
 }
@@ -232,5 +254,6 @@ export interface VerificationContext {
   officialDomains: Record<string, string[]>;
   blacklistEntries: BlacklistEntry[];
   fraudReports: FraudReport[];
+  companyRegistry?: CompanyRegistryEntry[];
   joiningDateCandidate?: string | null;
 }
